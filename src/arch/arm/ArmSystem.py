@@ -387,6 +387,14 @@ class ArmSystem(System):
         "Enable support for the Arm semihosting by settings this parameter",
     )
 
+    # Optional, parallel to mem_ranges: a NUMA node id per range, for
+    # device-tree generation (see generateDeviceTree below). Empty (the
+    # default) omits every numa-node-id/distance-map DTB property, so this
+    # is a no-op for every system that doesn't opt in.
+    mem_ranges_numa_ids = VectorParam.Int(
+        [], "NUMA node id per mem_ranges entry, for the DTB; empty = omit"
+    )
+
     # Set to true if simulation provides a PSCI implementation
     # This flag will be checked when auto-generating
     # a PSCI node. A client (e.g Linux) would then be able to
@@ -412,7 +420,7 @@ class ArmSystem(System):
         # creating a node called '/' which will then be merged with the
         # root instead of appended.
 
-        def generateMemNode(mem_range):
+        def generateMemNode(mem_range, numa_node_id=None):
             node = FdtNode(f"memory@{int(mem_range.start):x}")
             node.append(FdtPropertyStrings("device_type", ["memory"]))
             node.append(
@@ -422,15 +430,32 @@ class ArmSystem(System):
                     + state.sizeCells(mem_range.size()),
                 )
             )
+            if numa_node_id is not None:
+                node.append(
+                    FdtPropertyWords("numa-node-id", [int(numa_node_id)])
+                )
             return node
 
         root = FdtNode("/")
         root.append(state.addrCellsProperty())
         root.append(state.sizeCellsProperty())
 
-        # Add memory nodes
-        for mem_range in self.mem_ranges:
-            root.append(generateMemNode(mem_range))
+        # Add memory nodes.
+        mem_numa_ids = [int(n) for n in self.mem_ranges_numa_ids]
+        for i, mem_range in enumerate(self.mem_ranges):
+            numa_node_id = mem_numa_ids[i] if mem_numa_ids else None
+            root.append(generateMemNode(mem_range, numa_node_id))
+
+        if mem_numa_ids and len(set(mem_numa_ids)) > 1:
+            distance_map = FdtNode("distance-map")
+            distance_map.appendCompatible("numa-distance-map-v1")
+            node_ids = sorted(set(mem_numa_ids))
+            matrix = []
+            for a in node_ids:
+                for b in node_ids:
+                    matrix += [a, b, 10 if a == b else 20]
+            distance_map.append(FdtPropertyWords("distance-matrix", matrix))
+            root.append(distance_map)
 
         for node in self.recurseDeviceTree(state):
             # Merge root nodes instead of adding them (for children

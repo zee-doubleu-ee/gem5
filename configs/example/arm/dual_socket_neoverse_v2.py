@@ -1,0 +1,473 @@
+# Copyright (c) 2026 The Regents of the University of California
+# All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are
+# met: redistributions of source code must retain the above copyright
+# notice, this list of conditions and the following disclaimer;
+# redistributions in binary form must reproduce the above copyright
+# notice, this list of conditions and the following disclaimer in the
+# documentation and/or other materials provided with the distribution;
+# neither the name of the copyright holders nor the names of its
+# contributors may be used to endorse or promote products derived from
+# this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+# A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+# OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+# SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+# LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+# THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+"""
+Dual-socket Neoverse V2 full-system example.
+
+Boots Linux on two sockets of Neoverse V2 cores (configs/common/cores/arm/
+neoverse_v2.py), coherent over one CHI Ruby domain shaped like two
+locality domains: each socket gets its own address-partitioned LLC/home
+node (HNF) group and its own DRAM channels, joined by a mesh whose
+cross-socket links are slower than intra-socket links (see
+configs/ruby/CHI_dual_socket.py and
+configs/example/noc_config/dual_socket_2x8.py). The device tree marks
+each CPU and memory range with a NUMA node id and a distance-map, so
+Linux reports two real NUMA nodes.
+
+With --elastic-trace-en, every core is actually built *twice*: a fast
+NonCachingSimpleCPU used to boot Linux, and a NeoverseV2 (switched_out at
+config time) that is swapped in only once the workload's region of
+interest (ROI) begins. This is the standard gem5 "fast-forward, then
+switch to a detailed model" pattern (see configs/common/Simulation.py's
+switch_cpus construction), reused here so that:
+  - boot code is never traced (a switched_out CPU never ticks, so the
+    ElasticTrace probe attached to the detailed cores never sees boot
+    instructions)
+  - each core gets its own uniquely-named data dependency trace, fixing
+    the same-file-for-all-cpus limitation in configs/common/CpuConfig.py's
+    config_etrace() helper, which was never meant for >1 O3 CPU.
+The ROI boundary itself is the workload's own m5_work_begin()/
+m5_work_end() magic instructions (e.g. GAPBS's gem5-aware builds), which
+raise plain "workbegin"/"workend" exit events (src/sim/pseudo_inst.cc) --
+this is a low-level mechanism independent of the gem5 standard library, so
+it works fine with this classic (non-stdlib) system.
+
+Usage
+-----
+
+```
+scons build/ARM/gem5.opt
+
+# Dual-socket boot only (no tracing):
+./build/ARM/gem5.opt \\
+    configs/example/arm/dual_socket_neoverse_v2.py \\
+    --kernel=<vmlinux> --disk-image=<disk.img> \\
+    --chi-config=configs/example/noc_config/dual_socket_2x8.py \\
+    --topology=CustomMesh
+
+# With per-CPU elastic trace / data dependence graph capture over an
+# ROI-annotated HPC workload (e.g. GAPBS), boot code excluded:
+./build/ARM/gem5.opt \\
+    configs/example/arm/dual_socket_neoverse_v2.py \\
+    --kernel=<vmlinux> --disk-image=<disk.img> --bootloader=<bootloader> \\
+    --script=<readfile_contents.txt> \\
+    --chi-config=configs/example/noc_config/dual_socket_2x8.py \\
+    --topology=CustomMesh --elastic-trace-en
+
+# Decode a per-cpu data dependency trace to the ASCII dependence graph:
+util/decode_inst_dep_trace.py \\
+    <outdir>/data_dep_trace.socket0.cpu0.proto.gz dep_graph.socket0.cpu0.txt
+```
+"""
+
+import argparse
+import os
+import sys
+
+import m5
+from m5.objects import *
+from m5.util import addToPath
+
+m5.util.addToPath("../..")
+
+import devices
+from common import (
+    MemConfig,
+    ObjectList,
+    SysPaths,
+)
+from common.cores.arm import neoverse_v2
+from network import Network
+from ruby import CHI_dual_socket
+
+default_kernel = "vmlinux.arm64"
+default_disk = "linaro-minimal-aarch64.img"
+default_root_device = "/dev/vda1"
+
+
+def create_cow_image(name):
+    """Helper function to create a Copy-on-Write disk image"""
+    image = CowDiskImage()
+    image.child.image_file = SysPaths.disk(name)
+    return image
+
+
+def split_mem_ranges(mem_ranges, num_sockets):
+    """
+    Split a flat list of contiguous AddrRanges into num_sockets equal,
+    contiguous, adjacent AddrRanges. Only a single input range is
+    supported, which is what the default ArmRubySystem platform provides
+    for the memory sizes this script targets.
+    """
+    assert (
+        len(mem_ranges) == 1
+    ), "dual-socket split only supports a single platform memory region"
+    total = mem_ranges[0]
+    assert total.size() % num_sockets == 0
+    per_socket = total.size() // num_sockets
+    ranges = []
+    start = total.start
+    for _ in range(num_sockets):
+        ranges.append(AddrRange(start, size=per_socket))
+        start = start + per_socket
+    return ranges
+
+
+def config_dual_socket_ruby(
+    system, cpus_per_socket, mem_ranges_per_socket, args
+):
+    system.ruby = RubySystem()
+    ruby = system.ruby
+
+    (network, IntLinkClass, ExtLinkClass, RouterClass, InterfaceClass) = (
+        Network.create_network(args, ruby)
+    )
+    ruby.network = network
+
+    (cpu_sequencers, dram_ctrls, topology) = CHI_dual_socket.create_system(
+        args,
+        True,
+        system,
+        system._dma_ports,
+        system.realview.bootmem,
+        ruby,
+        cpus_per_socket,
+        mem_ranges_per_socket,
+        args.num_l3caches_per_socket,
+        args.mem_channels_per_socket,
+    )
+
+    topology.makeTopology(
+        args, network, IntLinkClass, ExtLinkClass, RouterClass
+    )
+    Network.init_network(args, network, InterfaceClass)
+
+    sys_port_proxy = RubyPortProxy(ruby_system=ruby)
+    sys_port_proxy.pio_request_port = system.iobus.cpu_side_ports
+    system.sys_port_proxy = sys_port_proxy
+    system.system_port = system.sys_port_proxy.in_ports
+
+    ruby.clk_domain = SrcClockDomain(
+        clock=args.ruby_clock, voltage_domain=system.voltage_domain
+    )
+
+    ruby.number_of_virtual_networks = ruby.network.number_of_virtual_networks
+    ruby._cpu_ports = cpu_sequencers
+    ruby.num_of_sequencers = len(cpu_sequencers)
+    system.mem_ctrls = dram_ctrls
+
+    all_cpus = cpus_per_socket[0] + cpus_per_socket[1]
+    for i, cpu in enumerate(all_cpus):
+        ruby._cpu_ports[i].connectCpuPorts(cpu)
+
+    # This script bypasses configs/ruby/Ruby.py's create_system() wrapper
+    # entirely (see CHI_dual_socket.py's docstring for why), so it must
+    # redo this one piece of that wrapper itself: without it, every
+    # sequencer's PIO passthrough port (used for non-memory addresses,
+    # e.g. GIC/UART accesses) is left unconnected, and gem5 aborts the
+    # first time a CPU touches a device address
+    # (RubyPort::MemResponsePort::recvTimingReq:
+    # 'owner.memRequestPort.isConnected()' assertion).
+    for cpu_seq in cpu_sequencers:
+        cpu_seq.connectIOPorts(system.iobus)
+
+
+def make_socket_clusters(system, socket_idx, args):
+    """
+    Build the CPU cluster(s) for one socket.
+
+    Without --elastic-trace-en: a single NeoverseV2 cluster, active from
+    the start (previous, simpler behavior of this script).
+
+    With --elastic-trace-en: *two* clusters -- a NonCachingSimpleCPU
+    cluster (active, used to boot Linux) and a NeoverseV2 cluster
+    (switched_out=True at config time, swapped in only at the workload's
+    ROI). The detailed cluster's cpu_id/socket_id are overwritten to
+    match their fast-cluster counterparts 1:1, so MPIDR affinity and the
+    DTB cpu reg encoding stay identical across the switch -- Linux never
+    sees the underlying CPU model change.
+
+    Returns (rnf_cpus, switch_pairs) where rnf_cpus is every cpu object
+    that needs a CHI_RNF node on this socket, and switch_pairs is a list
+    of (active_cpu, switched_out_cpu) tuples (empty if tracing is off).
+    """
+    if not args.elastic_trace_en:
+        detailed = devices.ArmCpuCluster(
+            system,
+            args.cores_per_socket,
+            args.cpu_freq,
+            "1.0V",
+            neoverse_v2.NeoverseV2,
+            None,
+            None,
+            None,
+        )
+        for cpu in detailed.cpus:
+            cpu.numa_node_id = socket_idx
+        return (list(detailed.cpus), [])
+
+    fast = devices.ArmCpuCluster(
+        system,
+        args.cores_per_socket,
+        args.cpu_freq,
+        "1.0V",
+        NonCachingSimpleCPU,
+        None,
+        None,
+        None,
+    )
+    detailed = devices.ArmCpuCluster(
+        system,
+        args.cores_per_socket,
+        args.cpu_freq,
+        "1.0V",
+        neoverse_v2.NeoverseV2,
+        None,
+        None,
+        None,
+    )
+
+    switch_pairs = []
+    for core_idx, (fcpu, dcpu) in enumerate(zip(fast.cpus, detailed.cpus)):
+        # Keep MPIDR affinity / DTB reg identical across the switch: the
+        # detailed cpu replaces the fast one in place, so it must claim
+        # the exact same architectural identity.
+        dcpu.cpu_id = fcpu.cpu_id
+        dcpu.socket_id = fcpu.socket_id
+        fcpu.numa_node_id = socket_idx
+        dcpu.numa_node_id = socket_idx
+        dcpu.switched_out = True
+
+        dcpu.traceListener = ElasticTrace(
+            instFetchTraceFile=(
+                f"inst_fetch_trace.socket{socket_idx}.cpu{core_idx}.proto.gz"
+            ),
+            dataDepTraceFile=(
+                f"data_dep_trace.socket{socket_idx}.cpu{core_idx}.proto.gz"
+            ),
+            depWindowSize=3 * dcpu.numROBEntries,
+        )
+
+        switch_pairs.append((fcpu, dcpu))
+
+    return (list(fast.cpus) + list(detailed.cpus), switch_pairs)
+
+
+def create(args):
+    """Create and configure the system object."""
+    if args.script and not os.path.isfile(args.script):
+        print(f"Error: Bootscript {args.script} does not exist")
+        sys.exit(1)
+
+    platform = ObjectList.platform_list.get(args.machine_type)
+
+    system = devices.ArmRubySystem(
+        args.mem_size,
+        platform=platform(),
+        mem_mode="timing",
+        workload=ArmFsLinux(object_file=SysPaths.binary(args.kernel)),
+        readfile=args.script,
+    )
+
+    # Two sockets. Each contributes one (or, with --elastic-trace-en, two)
+    # ArmCpuCluster(s) to system.cpu_cluster. CHI needs one flat cpu list
+    # per socket (fast+detailed cpus both need a CHI_RNF node -- see
+    # CHI_dual_socket.py) plus, when tracing, the (active, switched_out)
+    # pairs to hand to m5.switchCpus() at the workload's ROI.
+    cpus_per_socket = []
+    switch_cpu_list = []
+    for socket_idx in range(2):
+        rnf_cpus, switch_pairs = make_socket_clusters(system, socket_idx, args)
+        cpus_per_socket.append(rnf_cpus)
+        switch_cpu_list += switch_pairs
+    # ArmCpuCluster.__init__ only records each cluster in system._clusters
+    # (plain bookkeeping, see devices.ClusterSystem.addCpuCluster). This
+    # assignment is what actually makes every cluster a SimObject child of
+    # system so it gets instantiated/simulated.
+    system.cpu_cluster = list(system._clusters)
+
+    system.pci_devices = [
+        PciVirtIO(vio=VirtIOBlock(image=create_cow_image(args.disk_image)))
+    ]
+    for dev in system.pci_devices:
+        system.attach_pci(dev)
+
+    system.connect()
+
+    # Replace the single platform memory range with two adjacent
+    # per-socket ranges. This is what actually makes the DTB emit two
+    # "memory@" nodes (one per socket) instead of one -- CHI's address
+    # partitioning alone would not do this, since it only consumes these
+    # ranges internally.
+    mem_ranges_per_socket = split_mem_ranges(system.mem_ranges, 2)
+    system.mem_ranges = mem_ranges_per_socket
+    # Opt-in per-range NUMA ids consumed by ArmSystem.generateDeviceTree
+    # (see src/arch/arm/ArmSystem.py), parallel to system.mem_ranges.
+    # This also drives the /distance-map node once 2+ distinct ids are
+    # in use.
+    system.mem_ranges_numa_ids = [0, 1]
+
+    config_dual_socket_ruby(
+        system, cpus_per_socket, mem_ranges_per_socket, args
+    )
+
+    system.realview.setupBootLoader(
+        system, SysPaths.binary, args.bootloader if args.bootloader else None
+    )
+
+    if args.dtb:
+        system.workload.dtb_filename = args.dtb
+    else:
+        system.workload.dtb_filename = os.path.join(
+            m5.options.outdir, "system.dtb"
+        )
+        system.generateDtb(system.workload.dtb_filename)
+
+    kernel_cmd = [
+        "console=ttyAMA0",
+        "lpj=19988480",
+        "norandmaps",
+        f"root={args.root_device}",
+        "rw",
+        f"mem={args.mem_size}",
+    ]
+    system.workload.command_line = " ".join(kernel_cmd)
+
+    return system, switch_cpu_list
+
+
+def run(args, system, switch_cpu_list):
+    cptdir = m5.options.outdir
+    if args.checkpoint:
+        print(f"Checkpoint directory: {cptdir}")
+
+    while True:
+        event = m5.simulate()
+        cause = event.getCause()
+
+        if cause == "checkpoint":
+            print("Dropping checkpoint at tick %d" % m5.curTick())
+            cpt_dir = os.path.join(m5.options.outdir, "cpt.%d" % m5.curTick())
+            m5.checkpoint(os.path.join(cpt_dir))
+            print("Checkpoint done.")
+        elif cause == "workbegin":
+            print(
+                f"ROI begin @ tick {m5.curTick()}: switching to detailed "
+                f"NeoverseV2 cores (elastic trace active from here)"
+            )
+            m5.switchCpus(system, switch_cpu_list)
+            m5.stats.reset()
+        elif cause == "workend":
+            print(f"ROI end @ tick {m5.curTick()}: dumping stats and exiting")
+            m5.stats.dump()
+            break
+        else:
+            print(f"Exit event: {cause} @ {m5.curTick()} (continuing)")
+
+    sys.exit(event.getCode())
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Dual-socket Neoverse V2 full-system example (CHI Ruby)"
+    )
+
+    parser.add_argument(
+        "--dtb", type=str, default=None, help="DTB file to load"
+    )
+    parser.add_argument("--kernel", type=str, default=default_kernel)
+    parser.add_argument("--disk-image", type=str, default=default_disk)
+    parser.add_argument("--bootloader", type=str, default=None)
+    parser.add_argument("--root-device", type=str, default=default_root_device)
+    parser.add_argument("--script", type=str, default="")
+    parser.add_argument("--cpu-freq", type=str, default="3GHz")
+    parser.add_argument("--cores-per-socket", type=int, default=8)
+    parser.add_argument("--checkpoint", action="store_true")
+    parser.add_argument("--restore", type=str, default=None)
+    parser.add_argument(
+        "--machine-type",
+        type=str,
+        choices=ObjectList.platform_list.get_names(),
+        default="VExpress_GEM5_Foundation",
+    )
+
+    parser.add_argument(
+        "--elastic-trace-en",
+        action="store_true",
+        help="Boot with fast NonCachingSimpleCPU cores, then switch every "
+        "core to NeoverseV2 with a per-cpu elastic trace (data dependence "
+        "graph) attached once the workload's ROI (m5_work_begin) begins. "
+        "Exits at m5_work_end.",
+    )
+
+    parser.add_argument(
+        "--mem-type",
+        default="DDR4_2400_16x4",
+        choices=ObjectList.mem_list.get_names(),
+        help="type of memory to use (per channel)",
+    )
+    parser.add_argument("--mem-channels-per-socket", type=int, default=4)
+    parser.add_argument(
+        "--mem-size",
+        action="store",
+        type=str,
+        default="32GiB",
+        help="Total physical memory size, split evenly across 2 sockets",
+    )
+    parser.add_argument("--enable-dram-powerdown", action="store_true")
+    parser.add_argument("--access-backing-store", action="store_true")
+
+    parser.add_argument("--num-l3caches-per-socket", type=int, default=4)
+    parser.add_argument("--l1d_size", type=str, default="64KiB")
+    parser.add_argument("--l1i_size", type=str, default="64KiB")
+    parser.add_argument("--l2_size", type=str, default="2MiB")
+    parser.add_argument("--l3_size", type=str, default="16MiB")
+    parser.add_argument("--l1d_assoc", type=int, default=8)
+    parser.add_argument("--l1i_assoc", type=int, default=8)
+    parser.add_argument("--l2_assoc", type=int, default=8)
+    parser.add_argument("--l3_assoc", type=int, default=16)
+    parser.add_argument("--cacheline_size", type=int, default=64)
+    parser.add_argument("--xor_low_bit", type=int, default=20)
+    parser.add_argument("--ruby-clock", type=str, default="2GHz")
+
+    CHI_dual_socket.define_options(parser)
+    Network.define_options(parser)
+    args = parser.parse_args()
+
+    root = Root(full_system=True)
+    system, switch_cpu_list = create(args)
+    root.system = system
+
+    if args.restore is not None:
+        m5.instantiate(args.restore)
+    else:
+        m5.instantiate()
+
+    run(args, system, switch_cpu_list)
+
+
+if __name__ == "__m5_main__":
+    main()

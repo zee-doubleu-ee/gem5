@@ -179,9 +179,18 @@ def config_dual_socket_ruby(
     ruby.num_of_sequencers = len(cpu_sequencers)
     system.mem_ctrls = dram_ctrls
 
+    # Switched-out (detailed, --elastic-trace-en) CPUs must be left with
+    # dangling memory ports: at switchCpus() time, BaseCPU::takeOverFrom()
+    # (src/cpu/base.cc) and BaseMMU::takeOverFrom() move the active fast
+    # CPU's icache/dcache/table-walker bindings over to them, and
+    # Port::takeOverFrom() asserts the new port is not already connected.
+    # So each detailed core runs on its fast counterpart's sequencer/RNF
+    # after the switch; its own RNF stays idle. Port bindings are not
+    # serialized, so this doesn't affect checkpoint compatibility.
     all_cpus = cpus_per_socket[0] + cpus_per_socket[1]
     for i, cpu in enumerate(all_cpus):
-        ruby._cpu_ports[i].connectCpuPorts(cpu)
+        if not cpu.switched_out:
+            ruby._cpu_ports[i].connectCpuPorts(cpu)
 
     # This script bypasses configs/ruby/Ruby.py's create_system() wrapper
     # entirely (see CHI_dual_socket.py's docstring for why), so it must
@@ -269,6 +278,7 @@ def make_socket_clusters(system, socket_idx, args):
                 f"data_dep_trace.socket{socket_idx}.cpu{core_idx}.proto.gz"
             ),
             depWindowSize=3 * dcpu.numROBEntries,
+            traceVirtAddr=args.trace_virt_addr,
         )
 
         switch_pairs.append((fcpu, dcpu))
@@ -284,13 +294,27 @@ def create(args):
 
     platform = ObjectList.platform_list.get(args.machine_type)
 
+    # With --elastic-trace-en, the initially-active cluster is the fast
+    # NonCachingSimpleCPU, which requires 'atomic_noncaching'
+    # (src/cpu/simple/noncaching.cc's verifyMemoryMode() fatals otherwise).
+    # m5.switchCpus() re-derives and flips mem_mode itself at the ROI
+    # switch (src/python/m5/simulate.py:switchCpus), based on the
+    # switched-in NeoverseV2 cluster's own memory_mode() -- so only this
+    # initial value needs to track which cluster boots first.
+    mem_mode = "atomic_noncaching" if args.elastic_trace_en else "timing"
+
     system = devices.ArmRubySystem(
         args.mem_size,
         platform=platform(),
-        mem_mode="timing",
+        mem_mode=mem_mode,
         workload=ArmFsLinux(object_file=SysPaths.binary(args.kernel)),
         readfile=args.script,
     )
+    # Without this, m5_work_begin()/m5_work_end() (called by the workload
+    # around its ROI) never produce a "workbegin"/"workend" exit-event
+    # cause -- run()'s switchCpus() call at the ROI would silently never
+    # fire (src/sim/System.py's exit_on_work_items, default False).
+    system.exit_on_work_items = True
 
     # Two sockets. Each contributes one (or, with --elastic-trace-en, two)
     # ArmCpuCluster(s) to system.cpu_cluster. CHI needs one flat cpu list
@@ -330,6 +354,34 @@ def create(args):
     # in use.
     system.mem_ranges_numa_ids = [0, 1]
 
+    # Optionally shrink socket 1's *effective* (Linux-usable) memory
+    # without changing anything about the actual gem5-simulated physical
+    # memory layout, CHI address partitioning, or backing store -- so this
+    # has zero effect on checkpoint compatibility across different
+    # --socket1-effective-gib values. Only the kernel command line
+    # differs, and per src/python/m5/simulate.py's instantiate() it is
+    # only consumed by initState(), which restore skips in favor of
+    # loadState(); it therefore has to be set on the checkpointing boot.
+    #
+    # This uses the kernel's mem= limit, which arm64 honors by keeping only
+    # the lowest N bytes of RAM in ascending address order
+    # (arch/arm64/mm/init.c, memblock_mem_limit_remove_map()). Socket 0's
+    # range sits below socket 1's, so mem=<socket0 size + effective size>
+    # trims exactly the top of socket 1. (x86's memmap=<size>$<addr> was
+    # used here originally, but arm64 does not implement it: the kernel
+    # logs it as an unknown parameter and ignores it.)
+    mem_limit = args.mem_size
+    if args.socket1_effective_gib is not None:
+        socket0_range, socket1_range = mem_ranges_per_socket
+        effective_bytes = args.socket1_effective_gib * (1024**3)
+        assert 0 < effective_bytes <= socket1_range.size(), (
+            f"--socket1-effective-gib ({args.socket1_effective_gib} GiB) "
+            f"must be > 0 and <= socket 1's actual physical size "
+            f"({socket1_range.size() // (1024**3)} GiB)"
+        )
+        assert int(socket0_range.end) == int(socket1_range.start)
+        mem_limit = str(int(socket0_range.size()) + effective_bytes)
+
     config_dual_socket_ruby(
         system, cpus_per_socket, mem_ranges_per_socket, args
     )
@@ -352,8 +404,17 @@ def create(args):
         "norandmaps",
         f"root={args.root_device}",
         "rw",
-        f"mem={args.mem_size}",
+        f"mem={mem_limit}",
+        # gem5 provides no hardware RNG/timing jitter, so
+        # systemd-random-seed.service's entropy wait can stall for a
+        # 10-minute (guest-time) job timeout that is effectively
+        # unreachable at this configuration's simulated boot rate. Mask
+        # it for the guest boot via the standard systemd kernel-cmdline
+        # mechanism rather than modifying the shared disk image.
+        "systemd.mask=systemd-random-seed.service",
     ]
+    if args.extra_kernel_cmdline:
+        kernel_cmd.append(args.extra_kernel_cmdline)
     system.workload.command_line = " ".join(kernel_cmd)
 
     return system, switch_cpu_list
@@ -364,21 +425,64 @@ def run(args, system, switch_cpu_list):
     if args.checkpoint:
         print(f"Checkpoint directory: {cptdir}")
 
+    # When restoring, the detailed NeoverseV2 cluster is already switched
+    # in immediately after m5.instantiate() (see main()) so it gets a real
+    # (Ruby-cache-backed) warmup period across whatever the workload does
+    # before its ROI, instead of starting the ROI cache-cold. workbegin
+    # must not switch again in that case -- only reset stats so the ROI's
+    # measurement window excludes that warmup.
+    already_switched = args.restore is not None
+    never_switch = args.restore_no_switch
+
     while True:
         event = m5.simulate()
         cause = event.getCause()
 
+        # gem5-bridge builds of workloads (e.g. the GAPBS in the gem5
+        # resources disk images) mark their ROI with m5_hypercall(4/5)
+        # rather than the classic m5_work_begin/end pseudo-ops. Map those
+        # ids to the same handling (ids from gem5.simulate.exit_handler:
+        # 4 = WorkBegin, 5 = WorkEnd).
+        if cause == "m5_hypercall instruction encountered":
+            hid = event.getHypercallId()
+            if hid == 4:
+                cause = "workbegin"
+            elif hid == 5:
+                cause = "workend"
+            else:
+                print(f"Hypercall {hid} @ {m5.curTick()} (continuing)")
+                continue
+
         if cause == "checkpoint":
+            # This script's checkpoints are meant to be resumed via
+            # --restore, not continued in the same run: gem5's own
+            # memWriteback() is explicitly documented as experimental for
+            # continuing simulation afterwards
+            # (src/mem/ruby/system/RubySystem.cc). Stop here.
             print("Dropping checkpoint at tick %d" % m5.curTick())
             cpt_dir = os.path.join(m5.options.outdir, "cpt.%d" % m5.curTick())
             m5.checkpoint(os.path.join(cpt_dir))
-            print("Checkpoint done.")
+            print("Checkpoint done. Exiting (restore separately to continue).")
+            sys.exit(0)
         elif cause == "workbegin":
-            print(
-                f"ROI begin @ tick {m5.curTick()}: switching to detailed "
-                f"NeoverseV2 cores (elastic trace active from here)"
-            )
-            m5.switchCpus(system, switch_cpu_list)
+            if never_switch:
+                print(
+                    f"ROI begin @ tick {m5.curTick()}: --restore-no-switch, "
+                    f"staying on the fast cores -- resetting stats only"
+                )
+            elif already_switched:
+                print(
+                    f"ROI begin @ tick {m5.curTick()}: already on detailed "
+                    f"NeoverseV2 cores (switched at restore) -- "
+                    f"resetting stats only"
+                )
+            else:
+                print(
+                    f"ROI begin @ tick {m5.curTick()}: switching to "
+                    f"detailed NeoverseV2 cores (elastic trace active "
+                    f"from here)"
+                )
+                m5.switchCpus(system, switch_cpu_list)
             m5.stats.reset()
         elif cause == "workend":
             print(f"ROI end @ tick {m5.curTick()}: dumping stats and exiting")
@@ -402,11 +506,35 @@ def main():
     parser.add_argument("--disk-image", type=str, default=default_disk)
     parser.add_argument("--bootloader", type=str, default=None)
     parser.add_argument("--root-device", type=str, default=default_root_device)
+    parser.add_argument(
+        "--socket1-effective-gib",
+        type=int,
+        default=None,
+        help="Shrink socket 1's effective (Linux-usable) memory to this "
+        "many GiB via the kernel mem= limit, while leaving the "
+        "actual gem5-simulated physical memory size/CHI partitioning "
+        "for both sockets untouched. Must be <= the socket's actual "
+        "size (--mem-size / 2, evenly split).",
+    )
+    parser.add_argument(
+        "--extra-kernel-cmdline",
+        type=str,
+        default="",
+        help="Extra, single-token kernel command-line parameter appended "
+        "verbatim.",
+    )
     parser.add_argument("--script", type=str, default="")
     parser.add_argument("--cpu-freq", type=str, default="3GHz")
     parser.add_argument("--cores-per-socket", type=int, default=8)
     parser.add_argument("--checkpoint", action="store_true")
     parser.add_argument("--restore", type=str, default=None)
+    parser.add_argument(
+        "--restore-no-switch",
+        action="store_true",
+        help="Diagnostic: with --restore, stay on the fast cores for the "
+        "whole run (never switch to NeoverseV2, not even at the ROI). The "
+        "SimObject tree is unchanged, so the same checkpoints load.",
+    )
     parser.add_argument(
         "--machine-type",
         type=str,
@@ -421,6 +549,12 @@ def main():
         "core to NeoverseV2 with a per-cpu elastic trace (data dependence "
         "graph) attached once the workload's ROI (m5_work_begin) begins. "
         "Exits at m5_work_end.",
+    )
+    parser.add_argument(
+        "--trace-virt-addr",
+        action="store_true",
+        help="With --elastic-trace-en, trace virtual (rather than only "
+        "physical) addresses for memory ops in the per-cpu elastic trace.",
     )
 
     parser.add_argument(
@@ -463,6 +597,40 @@ def main():
 
     if args.restore is not None:
         m5.instantiate(args.restore)
+        if args.restore_no_switch:
+            print(
+                f"Restored @ tick {m5.curTick()}: --restore-no-switch, "
+                f"staying on the fast cores"
+            )
+        elif args.elastic_trace_en and switch_cpu_list:
+            # Switch to the detailed NeoverseV2 cluster right away rather
+            # than waiting for the workload's ROI (m5_work_begin): this
+            # gives the CPUs' real, Ruby-cache-backed timing model a
+            # genuine warmup period across whatever the workload does
+            # before the ROI (e.g. GAPBS's graph generation), instead of
+            # entering the ROI on a cold cache. Checkpoints from this
+            # script are always taken on the fast NonCachingSimpleCPU
+            # cluster (see run()'s "checkpoint" cause), so every restore
+            # needs this same switch.
+            #
+            # The first m5.simulate() call is what runs startup() on every
+            # SimObject (src/python/m5/simulate.py), and O3's
+            # Fetch::startupStage() asserts no thread is active yet. So
+            # simulate one tick on the fast cores first (as
+            # configs/common/Simulation.py always does before switching),
+            # letting startup() run while the O3 cores are still switched
+            # out, and only then switch.
+            event = m5.simulate(1)
+            if event.getCause() != "simulate() limit reached":
+                print(
+                    f"Warning: pre-switch 1-tick simulate exited with "
+                    f"'{event.getCause()}' @ {m5.curTick()}"
+                )
+            print(
+                f"Restored @ tick {m5.curTick()}: switching to detailed "
+                f"NeoverseV2 cores now for a warmup period before the ROI"
+            )
+            m5.switchCpus(system, switch_cpu_list)
     else:
         m5.instantiate()
 

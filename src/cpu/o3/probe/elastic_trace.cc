@@ -127,17 +127,17 @@ ElasticTrace::regEtraceListeners()
     // each probe point.
     connectListener<ProbeListenerArg<ElasticTrace, RequestPtr>>(
         this, "FetchRequest", &ElasticTrace::fetchReqTrace);
-    connectListener<ProbeListenerArg<ElasticTrace, DynInstConstPtr>>(
+    connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "Execute", &ElasticTrace::recordExecTick);
-    connectListener<ProbeListenerArg<ElasticTrace, DynInstConstPtr>>(
+    connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "ToCommit", &ElasticTrace::recordToCommTick);
-    connectListener<ProbeListenerArg<ElasticTrace, DynInstConstPtr>>(
+    connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "Rename", &ElasticTrace::updateRegDep);
     connectListener<ProbeListenerArg<ElasticTrace, SeqNumRegPair>>(
         this, "SquashInRename", &ElasticTrace::removeRegDepMapEntry);
-    connectListener<ProbeListenerArg<ElasticTrace, DynInstConstPtr>>(
+    connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "Squash", &ElasticTrace::addSquashedInst);
-    connectListener<ProbeListenerArg<ElasticTrace, DynInstConstPtr>>(
+    connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "Commit", &ElasticTrace::addCommittedInst);
     allProbesReg = true;
 }
@@ -165,7 +165,7 @@ ElasticTrace::fetchReqTrace(const RequestPtr &req)
 }
 
 void
-ElasticTrace::recordExecTick(const DynInstConstPtr& dyn_inst)
+ElasticTrace::recordExecTick(const DynInstPtr& dyn_inst)
 {
 
     // In a corner case, a retired instruction is propagated backward to the
@@ -202,7 +202,7 @@ ElasticTrace::recordExecTick(const DynInstConstPtr& dyn_inst)
 }
 
 void
-ElasticTrace::recordToCommTick(const DynInstConstPtr& dyn_inst)
+ElasticTrace::recordToCommTick(const DynInstPtr& dyn_inst)
 {
     // If tracing has just been enabled then the instruction at this stage of
     // execution is far enough that we cannot gather info about its past like
@@ -223,7 +223,7 @@ ElasticTrace::recordToCommTick(const DynInstConstPtr& dyn_inst)
 }
 
 void
-ElasticTrace::updateRegDep(const DynInstConstPtr& dyn_inst)
+ElasticTrace::updateRegDep(const DynInstPtr& dyn_inst)
 {
     // Get the sequence number of the instruction
     InstSeqNum seq_num = dyn_inst->seqNum;
@@ -293,14 +293,14 @@ void
 ElasticTrace::removeRegDepMapEntry(const SeqNumRegPair &inst_reg_pair)
 {
     DPRINTFR(ElasticTrace, "Remove Map entry for Reg %i\n",
-            inst_reg_pair.second);
-    auto itr_regdep_map = physRegDepMap.find(inst_reg_pair.second);
+            inst_reg_pair.second->flatIndex());
+    auto itr_regdep_map = physRegDepMap.find(inst_reg_pair.second->flatIndex());
     if (itr_regdep_map != physRegDepMap.end())
         physRegDepMap.erase(itr_regdep_map);
 }
 
 void
-ElasticTrace::addSquashedInst(const DynInstConstPtr& head_inst)
+ElasticTrace::addSquashedInst(const DynInstPtr& head_inst)
 {
     // If the squashed instruction was squashed before being processed by
     // execute stage then it will not be in the temporary store. In this case
@@ -328,7 +328,7 @@ ElasticTrace::addSquashedInst(const DynInstConstPtr& head_inst)
 }
 
 void
-ElasticTrace::addCommittedInst(const DynInstConstPtr& head_inst)
+ElasticTrace::addCommittedInst(const DynInstPtr& head_inst)
 {
     DPRINTFR(ElasticTrace, "Attempt to add committed inst [sn:%lli]\n",
                 head_inst->seqNum);
@@ -833,6 +833,18 @@ ElasticTrace::writeDepTrace(uint32_t num_to_write)
                 if (traceVirtAddr)
                     dep_pkt.set_v_addr(temp_ptr->virtAddr);
                 dep_pkt.set_size(temp_ptr->size);
+                // Record the measured memory latency of loads (final issue
+                // to writeback); compDelay already covers the time before
+                // issue.
+                if (temp_ptr->isLoad() &&
+                    temp_ptr->toCommitTick >= temp_ptr->executeTick)
+                    dep_pkt.set_mem_latency(temp_ptr->toCommitTick -
+                                            temp_ptr->executeTick);
+                // When the access was sent to memory: a load's final issue,
+                // a store's commit.
+                dep_pkt.set_issue_tick(temp_ptr->isLoad() ?
+                                       temp_ptr->executeTick :
+                                       temp_ptr->commitTick);
             }
             dep_pkt.set_comp_delay(temp_ptr->compDelay);
             if (temp_ptr->robDepList.empty()) {

@@ -80,4 +80,12 @@ message InstDepRecord {
   optional uint64 pc = 10;
   optional uint64 v_addr = 11;
   optional uint32 asid = 12;
+  // Loads only: ticks from the load's final issue to memory until its data
+  // was written back, as measured on the traced CPU. Informational; replay
+  // re-simulates memory and does not use it.
+  optional uint64 mem_latency = 13;
+  // Loads and stores: absolute tick when the access was sent to memory on
+  // the traced CPU (a load's final issue; a store's commit, which is when
+  // it is sent). Lets tools bin memory traffic over time.
+  optional uint64 issue_tick = 14;
 }

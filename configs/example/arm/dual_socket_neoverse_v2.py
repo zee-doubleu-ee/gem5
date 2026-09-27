@@ -431,8 +431,10 @@ def run(args, system, switch_cpu_list):
     # before its ROI, instead of starting the ROI cache-cold. workbegin
     # must not switch again in that case -- only reset stats so the ROI's
     # measurement window excludes that warmup.
-    already_switched = args.restore is not None
     never_switch = args.restore_no_switch
+    already_switched = (
+        args.restore is not None and not args.switch_at_roi and not never_switch
+    )
 
     while True:
         event = m5.simulate()
@@ -529,6 +531,13 @@ def main():
     parser.add_argument("--checkpoint", action="store_true")
     parser.add_argument("--restore", type=str, default=None)
     parser.add_argument(
+        "--switch-at-roi",
+        action="store_true",
+        help="With --restore: stay on the fast cores until the workload's "
+        "ROI begins, then switch to NeoverseV2 (cold caches at ROI, but no "
+        "detailed simulation of setup such as loading the input).",
+    )
+    parser.add_argument(
         "--restore-no-switch",
         action="store_true",
         help="Diagnostic: with --restore, stay on the fast cores for the "
@@ -597,10 +606,10 @@ def main():
 
     if args.restore is not None:
         m5.instantiate(args.restore)
-        if args.restore_no_switch:
+        if args.restore_no_switch or args.switch_at_roi:
             print(
-                f"Restored @ tick {m5.curTick()}: --restore-no-switch, "
-                f"staying on the fast cores"
+                f"Restored @ tick {m5.curTick()}: staying on the fast cores "
+                f"({'--switch-at-roi: switching at ROI begin' if args.switch_at_roi else '--restore-no-switch'})"
             )
         elif args.elastic_trace_en and switch_cpu_list:
             # Switch to the detailed NeoverseV2 cluster right away rather

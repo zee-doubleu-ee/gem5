@@ -282,6 +282,11 @@ class ElasticTrace : public ProbeListenerObject
         int64_t compDelay;
         /* Number of dependents. */
         uint32_t numDepts;
+        /* Store/barrier the memory dependence unit held this inst behind
+         * (0 if none or not in the trace). */
+        InstSeqNum memDep = 0;
+        /* Execute tick of this inst minus that of memDep. */
+        Tick memDepDelay = 0;
         /* The instruction PC for a load, store or non load/store. */
         Addr pc;
         /* Request flags in case of a load/store instruction */

@@ -123,6 +123,10 @@ class DynInst : public ExecContext, public RefCounted
     /** The sequence number of the instruction. */
     InstSeqNum seqNum = 0;
 
+    /** Youngest store/barrier the memory dependence unit made this
+     *  instruction wait for (0 if none). Used by ElasticTrace. */
+    InstSeqNum memDepProducer = 0;
+
     /** The StaticInst used by this BaseDynInst. */
     const StaticInstPtr staticInst;
 

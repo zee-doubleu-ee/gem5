@@ -88,4 +88,10 @@ message InstDepRecord {
   // the traced CPU (a load's final issue; a store's commit, which is when
   // it is sent). Lets tools bin memory traffic over time.
   optional uint64 issue_tick = 14;
+  // Loads and stores the traced CPU's memory dependence unit held behind an
+  // older store or barrier (store-set prediction): that store's seq num and
+  // this record's execute tick minus the store's. Informational; replay does
+  // not use it (the wait is also contained in comp_delay).
+  optional uint64 mem_dep = 15;
+  optional uint64 mem_dep_delay = 16;
 }

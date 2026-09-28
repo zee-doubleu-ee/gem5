@@ -470,6 +470,20 @@ ElasticTrace::addDepTraceRecord(const DynInstConstPtr& head_inst,
         }
     }
 
+    // Record the store the memory dependence unit (store sets or a barrier)
+    // made this instruction wait for. It is not an ROB dependency; without it
+    // the wait is hidden in compDelay.
+    if (head_inst->memDepProducer != 0 && commit) {
+        auto md_itr = traceInfoMap.find(head_inst->memDepProducer);
+        if (md_itr != traceInfoMap.end()) {
+            new_record->memDep = head_inst->memDepProducer;
+            Tick past_exec = md_itr->second->executeTick;
+            new_record->memDepDelay =
+                new_record->executeTick >= past_exec ?
+                new_record->executeTick - past_exec : 0;
+        }
+    }
+
     // Check for and assign an ROB dependency in addition to register
     // dependency before adding the record to the trace.
     // As stores have to commit in order a store is dependent on the last
@@ -845,6 +859,10 @@ ElasticTrace::writeDepTrace(uint32_t num_to_write)
                 dep_pkt.set_issue_tick(temp_ptr->isLoad() ?
                                        temp_ptr->executeTick :
                                        temp_ptr->commitTick);
+                if (temp_ptr->memDep != 0) {
+                    dep_pkt.set_mem_dep(temp_ptr->memDep);
+                    dep_pkt.set_mem_dep_delay(temp_ptr->memDepDelay);
+                }
             }
             dep_pkt.set_comp_delay(temp_ptr->compDelay);
             if (temp_ptr->robDepList.empty()) {

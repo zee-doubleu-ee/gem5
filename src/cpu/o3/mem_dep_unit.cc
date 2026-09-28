@@ -237,6 +237,8 @@ MemDepUnit::insert(const DynInstPtr &inst)
 
         if (hash_it != memDepHash.end()) {
             store_entries.push_back((*hash_it).second);
+            inst->memDepProducer = std::max(inst->memDepProducer,
+                                            producing_store);
             DPRINTF(MemDepUnit, "Producer found\n");
         }
     }

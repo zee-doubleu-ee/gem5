@@ -139,6 +139,9 @@ ElasticTrace::regEtraceListeners()
         this, "Squash", &ElasticTrace::addSquashedInst);
     connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "Commit", &ElasticTrace::addCommittedInst);
+    connectListener<ProbeListenerArg<ElasticTrace,
+                                     std::pair<DynInstPtr, PacketPtr>>>(
+        this, "DataAccessComplete", &ElasticTrace::recordDataAccessComplete);
     allProbesReg = true;
 }
 
@@ -384,6 +387,19 @@ ElasticTrace::addCommittedInst(const DynInstPtr& head_inst)
     // As the information contained is no longer needed, remove the execution
     // info object from the temporary store.
     clearTempStoreUntil(head_inst);
+}
+
+void
+ElasticTrace::recordDataAccessComplete(
+    const std::pair<DynInstPtr, PacketPtr>& inst_pkt)
+{
+    const DynInstPtr& inst = inst_pkt.first;
+    if (!inst->isStore() || inst->isSquashed())
+        return;
+    // Stores are sent after commit, so their record normally still exists.
+    auto itr = traceInfoMap.find(inst->seqNum);
+    if (itr != traceInfoMap.end())
+        itr->second->storeDoneTick = curTick();
 }
 
 void
@@ -859,6 +875,10 @@ ElasticTrace::writeDepTrace(uint32_t num_to_write)
                 dep_pkt.set_issue_tick(temp_ptr->isLoad() ?
                                        temp_ptr->executeTick :
                                        temp_ptr->commitTick);
+                if (temp_ptr->isStore() &&
+                    temp_ptr->storeDoneTick >= temp_ptr->commitTick)
+                    dep_pkt.set_store_latency(temp_ptr->storeDoneTick -
+                                              temp_ptr->commitTick);
                 if (temp_ptr->memDep != 0) {
                     dep_pkt.set_mem_dep(temp_ptr->memDep);
                     dep_pkt.set_mem_dep_delay(temp_ptr->memDepDelay);

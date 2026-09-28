@@ -53,6 +53,7 @@
 #include "base/statistics.hh"
 #include "cpu/o3/dyn_inst_ptr.hh"
 #include "cpu/reg_class.hh"
+#include "mem/packet.hh"
 #include "mem/request.hh"
 #include "params/ElasticTrace.hh"
 #include "proto/inst_dep_record.pb.h"
@@ -134,6 +135,10 @@ class ElasticTrace : public ProbeListenerObject
      * @param dyn_inst pointer to dynamic instruction in flight
      */
     void recordExecTick(const DynInstPtr& dyn_inst);
+
+    /** Record when a committed store's write completed in the cache. */
+    void recordDataAccessComplete(
+        const std::pair<DynInstPtr, PacketPtr>& inst_pkt);
 
     /**
      * Populate the timestamp field in an InstExecInfo object for an
@@ -287,6 +292,8 @@ class ElasticTrace : public ProbeListenerObject
         InstSeqNum memDep = 0;
         /* Execute tick of this inst minus that of memDep. */
         Tick memDepDelay = 0;
+        /* Stores: tick the write completed (0 if unknown). */
+        Tick storeDoneTick = 0;
         /* The instruction PC for a load, store or non load/store. */
         Addr pc;
         /* Request flags in case of a load/store instruction */

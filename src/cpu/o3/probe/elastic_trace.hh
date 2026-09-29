@@ -303,6 +303,8 @@ class ElasticTrace : public ProbeListenerObject
         Tick dispatchTick = 0;
         /* Control instruction that was mispredicted. */
         bool mispred = false;
+        /* Barrier, atomic or otherwise non-speculative instruction. */
+        bool serial = false;
         /* The instruction PC for a load, store or non load/store. */
         Addr pc;
         /* Request flags in case of a load/store instruction */

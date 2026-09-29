@@ -108,4 +108,7 @@ message InstDepRecord {
   optional bool mispredicted = 20;
   // Absolute tick the instruction committed on the traced CPU.
   optional uint64 commit_tick = 21;
+  // Barrier, atomic or other non-speculative/serializing instruction on the
+  // traced CPU (kept in the trace even if nothing depends on it).
+  optional bool serializing = 22;
 }

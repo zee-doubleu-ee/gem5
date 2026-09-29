@@ -903,8 +903,14 @@ DRAMInterface::decodePacket(const PacketPtr pkt, Addr pkt_addr,
 
     // Bank address hashing: permute banks per row so that addresses a
     // power-of-two apart (same bank bits) spread over the banks.
-    if (bankXorHash)
-        bank = (bank ^ row) % banksPerRank;
+    if (bankXorHash) {
+        // fold all row bits into the bank index (4-bit groups for 16
+        // banks), so rows a power of two apart map to different banks
+        uint64_t h = 0;
+        for (uint64_t r = row; r; r /= banksPerRank)
+            h ^= r % banksPerRank;
+        bank = (bank ^ h) % banksPerRank;
+    }
 
     assert(rank < ranksPerChannel);
     assert(bank < banksPerRank);

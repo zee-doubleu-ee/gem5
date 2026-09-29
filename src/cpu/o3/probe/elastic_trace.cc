@@ -130,6 +130,8 @@ ElasticTrace::regEtraceListeners()
     connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "Execute", &ElasticTrace::recordExecTick);
     connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
+        this, "Dispatch", &ElasticTrace::recordDispatchTick);
+    connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "ToCommit", &ElasticTrace::recordToCommTick);
     connectListener<ProbeListenerArg<ElasticTrace, DynInstPtr>>(
         this, "Rename", &ElasticTrace::updateRegDep);
@@ -165,6 +167,22 @@ ElasticTrace::fetchReqTrace(const RequestPtr &req)
     inst_fetch_pkt.set_size(req->getSize());
     // Write the message to the stream.
     instTraceStream->write(inst_fetch_pkt);
+}
+
+void
+ElasticTrace::recordDispatchTick(const DynInstPtr& dyn_inst)
+{
+    if (dyn_inst->seqNum <= lastClearedSeqNum)
+        return;
+    InstExecInfo* exec_info_ptr;
+    auto itr_exec_info = tempStore.find(dyn_inst->seqNum);
+    if (itr_exec_info != tempStore.end()) {
+        exec_info_ptr = itr_exec_info->second;
+    } else {
+        exec_info_ptr = new InstExecInfo;
+        tempStore[dyn_inst->seqNum] = exec_info_ptr;
+    }
+    exec_info_ptr->dispatchTick = curTick();
 }
 
 void
@@ -429,6 +447,7 @@ ElasticTrace::addDepTraceRecord(const DynInstConstPtr& head_inst,
     // Assign the timing information stored in the execution info object
     new_record->executeTick = exec_info_ptr->executeTick;
     new_record->toCommitTick = exec_info_ptr->toCommitTick;
+    new_record->dispatchTick = exec_info_ptr->dispatchTick;
     new_record->commitTick = curTick();
 
     // Assign initial values for number of dependents and computational delay
@@ -885,6 +904,13 @@ ElasticTrace::writeDepTrace(uint32_t num_to_write)
                 }
             }
             dep_pkt.set_comp_delay(temp_ptr->compDelay);
+            if (temp_ptr->dispatchTick != 0) {
+                dep_pkt.set_dispatch_tick(temp_ptr->dispatchTick);
+                Tick exec_tick = temp_ptr->getExecuteTick();
+                if (exec_tick >= temp_ptr->dispatchTick)
+                    dep_pkt.set_dispatch_delay(exec_tick -
+                                               temp_ptr->dispatchTick);
+            }
             if (temp_ptr->robDepList.empty()) {
                 DPRINTFR(ElasticTrace, "\thas no order (rob) dependencies\n");
             }

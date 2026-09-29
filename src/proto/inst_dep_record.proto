@@ -97,4 +97,10 @@ message InstDepRecord {
   // Stores: ticks from commit (when the store is sent) until the write
   // completed in the cache, as measured on the traced CPU. Informational.
   optional uint64 store_latency = 17;
+  // Absolute tick the instruction was dispatched to the IQ/LSQ on the traced
+  // CPU. comp_delay counts from the latest dependency's completion and so
+  // also contains any wait for dispatch (e.g. behind a full ROB).
+  optional uint64 dispatch_tick = 18;
+  // Execute tick (as used for comp_delay) minus dispatch_tick.
+  optional uint64 dispatch_delay = 19;
 }

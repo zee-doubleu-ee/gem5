@@ -136,6 +136,9 @@ class ElasticTrace : public ProbeListenerObject
      */
     void recordExecTick(const DynInstPtr& dyn_inst);
 
+    /** Record when an instruction was dispatched to the IQ/LSQ. */
+    void recordDispatchTick(const DynInstPtr& dyn_inst);
+
     /** Record when a committed store's write completed in the cache. */
     void recordDataAccessComplete(
         const std::pair<DynInstPtr, PacketPtr>& inst_pkt);
@@ -212,6 +215,8 @@ class ElasticTrace : public ProbeListenerObject
          * and instruction is marked as ready to commit
          */
         Tick toCommitTick;
+        /** Timestamp when instruction was dispatched to the IQ/LSQ */
+        Tick dispatchTick = 0;
         /**
          * Set of instruction sequence numbers that this instruction depends on
          * due to Read After Write data dependency based on physical register.
@@ -294,6 +299,8 @@ class ElasticTrace : public ProbeListenerObject
         Tick memDepDelay = 0;
         /* Stores: tick the write completed (0 if unknown). */
         Tick storeDoneTick = 0;
+        /* Tick the instruction was dispatched (0 if unknown). */
+        Tick dispatchTick = 0;
         /* The instruction PC for a load, store or non load/store. */
         Addr pc;
         /* Request flags in case of a load/store instruction */

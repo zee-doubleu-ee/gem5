@@ -73,6 +73,15 @@ class Process(SimObject):
     simpoint = Param.UInt64(0, "simulation point at which to start simulation")
     drivers = VectorParam.EmulatedDriver([], "Available emulated drivers")
     release = Param.String("5.1.0", "Linux kernel uname release")
+    tier_pages_file = Param.String(
+        "",
+        "Two-tier SE memory: file of virtual page addresses (hex, one per "
+        "line) placed in the non-default tier. Tiers are the system's first "
+        "two memory ranges (pool 0 = near, pool 1 = far). Empty = no tiering.",
+    )
+    tier_far_default = Param.Bool(
+        False, "Two-tier SE memory: pages not listed go to the far tier"
+    )
 
     @classmethod
     def export_methods(cls, code):

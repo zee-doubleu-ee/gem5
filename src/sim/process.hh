@@ -35,6 +35,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "base/loader/memory_image.hh"
@@ -191,6 +192,12 @@ class Process : public SimObject
      * glibc malloc generally requires this. Disable at your own risk.
      */
     bool zeroPages;
+
+    // Two-tier SE memory (tier_pages_file / tier_far_default)
+    bool tiering = false;
+    bool tierFarDefault = false;
+    std::unordered_set<Addr> tierPages;
+    int tierPool(Addr vpage) const;
 
     EmulationPageTable *pTable;
 

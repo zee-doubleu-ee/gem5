@@ -45,6 +45,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <fstream>
 #include <climits>
 #include <csignal>
 #include <map>
@@ -137,6 +138,21 @@ Process::Process(const ProcessParams &params, EmulationPageTable *pTable,
 {
     fatal_if(!seWorkload, "Couldn't find appropriate workload object.");
     fatal_if(_pid >= System::maxPID, "_pid is too large: %d", _pid);
+
+    tierFarDefault = params.tier_far_default;
+    tiering = tierFarDefault || !params.tier_pages_file.empty();
+    if (!params.tier_pages_file.empty()) {
+        std::ifstream in(params.tier_pages_file);
+        fatal_if(!in, "Cannot open tier_pages_file %s",
+                 params.tier_pages_file);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.empty())
+                continue;
+            tierPages.insert(std::stoull(line, nullptr, 16) &
+                             ~(Addr)(pTable->pageSize() - 1));
+        }
+    }
 
     auto ret_pair = system->PIDs.emplace(_pid);
     fatal_if(!ret_pair.second, "_pid %d is already used", _pid);
@@ -337,11 +353,29 @@ Process::allocateMem(Addr vaddr, int64_t size, bool clobber)
     }
 
     const int npages = divCeil(size, page_size);
+    if (tiering) {
+        // Place each page in its tier's pool.
+        for (int i = 0; i < npages; i++) {
+            const Addr vp = page_addr + i * page_size;
+            const Addr pp = seWorkload->allocPhysPages(1, tierPool(vp));
+            pTable->map(vp, pp, page_size,
+                        clobber ? EmulationPageTable::Clobber :
+                                  EmulationPageTable::MappingFlags(0));
+        }
+        return;
+    }
     const Addr paddr = seWorkload->allocPhysPages(npages);
     const Addr pages_size = npages * page_size;
     pTable->map(page_addr, paddr, pages_size,
                 clobber ? EmulationPageTable::Clobber :
                           EmulationPageTable::MappingFlags(0));
+}
+
+int
+Process::tierPool(Addr vpage) const
+{
+    const bool listed = tierPages.count(vpage) != 0;
+    return (tierFarDefault != listed) ? 1 : 0;
 }
 
 void

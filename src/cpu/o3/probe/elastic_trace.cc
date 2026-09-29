@@ -448,6 +448,8 @@ ElasticTrace::addDepTraceRecord(const DynInstConstPtr& head_inst,
     new_record->executeTick = exec_info_ptr->executeTick;
     new_record->toCommitTick = exec_info_ptr->toCommitTick;
     new_record->dispatchTick = exec_info_ptr->dispatchTick;
+    new_record->mispred = commit && head_inst->isControl() &&
+                          head_inst->mispredicted();
     new_record->commitTick = curTick();
 
     // Assign initial values for number of dependents and computational delay
@@ -845,7 +847,10 @@ ElasticTrace::writeDepTrace(uint32_t num_to_write)
         // track the comp node in the dependency graph. We filter out such
         // nodes but count them and add a weight field to the subsequent node
         // that we do include in the trace.
-        if (!temp_ptr->isComp() || temp_ptr->numDepts != 0) {
+        // Mispredicted branches are kept: the correct path cannot be
+        // dispatched before they resolve.
+        if (!temp_ptr->isComp() || temp_ptr->numDepts != 0 ||
+            temp_ptr->mispred) {
             DPRINTFR(ElasticTrace, "Instruction with seq. num %lli "
                      "is as follows:\n", temp_ptr->instNum);
             if (temp_ptr->isLoad() || temp_ptr->isStore()) {
@@ -904,6 +909,9 @@ ElasticTrace::writeDepTrace(uint32_t num_to_write)
                 }
             }
             dep_pkt.set_comp_delay(temp_ptr->compDelay);
+            if (temp_ptr->mispred)
+                dep_pkt.set_mispredicted(true);
+            dep_pkt.set_commit_tick(temp_ptr->commitTick);
             if (temp_ptr->dispatchTick != 0) {
                 dep_pkt.set_dispatch_tick(temp_ptr->dispatchTick);
                 Tick exec_tick = temp_ptr->getExecuteTick();

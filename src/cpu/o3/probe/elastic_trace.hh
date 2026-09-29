@@ -301,6 +301,8 @@ class ElasticTrace : public ProbeListenerObject
         Tick storeDoneTick = 0;
         /* Tick the instruction was dispatched (0 if unknown). */
         Tick dispatchTick = 0;
+        /* Control instruction that was mispredicted. */
+        bool mispred = false;
         /* The instruction PC for a load, store or non load/store. */
         Addr pc;
         /* Request flags in case of a load/store instruction */

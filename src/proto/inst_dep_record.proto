@@ -103,4 +103,9 @@ message InstDepRecord {
   optional uint64 dispatch_tick = 18;
   // Execute tick (as used for comp_delay) minus dispatch_tick.
   optional uint64 dispatch_delay = 19;
+  // Control instruction the traced CPU mispredicted (kept in the trace even
+  // if nothing depends on it).
+  optional bool mispredicted = 20;
+  // Absolute tick the instruction committed on the traced CPU.
+  optional uint64 commit_tick = 21;
 }

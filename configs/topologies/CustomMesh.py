@@ -65,7 +65,15 @@ class CustomMesh(SimpleTopology):
         num_columns,
         cross_links,
         cross_link_latency,
+        cross_link_bandwidth_factor=0,
     ):
+        def xbw(is_cross):
+            # Cross-socket links may get their own bandwidth
+            # (SimpleNetwork bandwidth_factor; bytes per NoC cycle)
+            if is_cross and cross_link_bandwidth_factor:
+                return {"bandwidth_factor": cross_link_bandwidth_factor}
+            return {}
+
         # East->West, West->East, North->South, South->North
         # XY routing weights
         link_weights = [1, 1, 2, 2]
@@ -81,6 +89,7 @@ class CustomMesh(SimpleTopology):
                         if (east_out, west_in) in cross_links
                         else link_latency
                     )
+                    llat_is_cross = (east_out, west_in) in cross_links
                     self._int_links.append(
                         IntLink(
                             link_id=self._link_count,
@@ -88,6 +97,7 @@ class CustomMesh(SimpleTopology):
                             dst_node=self._routers[west_in],
                             dst_inport="West",
                             latency=llat,
+                            **xbw(llat_is_cross),
                             weight=link_weights[0],
                         )
                     )
@@ -104,6 +114,7 @@ class CustomMesh(SimpleTopology):
                         if (west_out, east_in) in cross_links
                         else link_latency
                     )
+                    llat_is_cross = (west_out, east_in) in cross_links
                     self._int_links.append(
                         IntLink(
                             link_id=self._link_count,
@@ -111,6 +122,7 @@ class CustomMesh(SimpleTopology):
                             dst_node=self._routers[east_in],
                             dst_inport="East",
                             latency=llat,
+                            **xbw(llat_is_cross),
                             weight=link_weights[1],
                         )
                     )
@@ -127,6 +139,7 @@ class CustomMesh(SimpleTopology):
                         if (north_out, south_in) in cross_links
                         else link_latency
                     )
+                    llat_is_cross = (north_out, south_in) in cross_links
                     self._int_links.append(
                         IntLink(
                             link_id=self._link_count,
@@ -134,6 +147,7 @@ class CustomMesh(SimpleTopology):
                             dst_node=self._routers[south_in],
                             dst_inport="South",
                             latency=llat,
+                            **xbw(llat_is_cross),
                             weight=link_weights[2],
                         )
                     )
@@ -150,6 +164,7 @@ class CustomMesh(SimpleTopology):
                         if (south_out, north_in) in cross_links
                         else link_latency
                     )
+                    llat_is_cross = (south_out, north_in) in cross_links
                     self._int_links.append(
                         IntLink(
                             link_id=self._link_count,
@@ -157,6 +172,7 @@ class CustomMesh(SimpleTopology):
                             dst_node=self._routers[north_in],
                             dst_inport="North",
                             latency=llat,
+                            **xbw(llat_is_cross),
                             weight=link_weights[3],
                         )
                     )
@@ -347,6 +363,7 @@ class CustomMesh(SimpleTopology):
             num_cols,
             options.cross_links,
             options.cross_link_latency,
+            getattr(options, "cross_link_bandwidth_factor", 0),
         )
 
         # Place CHI_RNF on the mesh

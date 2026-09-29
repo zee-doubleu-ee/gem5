@@ -114,6 +114,8 @@ class NoC_Params:
     data_width = 32
     cross_links = []
     cross_link_latency = 0
+    # 0 = same bandwidth as the other router links
+    cross_link_bandwidth_factor = 0
 
 
 class CHI_Node(SubSystem):

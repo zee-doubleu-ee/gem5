@@ -44,7 +44,13 @@ class NoC_Params(CHI_config.NoC_Params):
     num_rows = 2
     num_cols = 8
     cross_links = [(3, 4), (4, 3), (11, 12), (12, 11)]
-    cross_link_latency = 30
+    # Calibrated to AWS Graviton4 (dual-socket Neoverse V2, Chips and Cheese 2024):
+    # remote-DRAM penalty +142.5 ns -> ~71 ns per boundary crossing = 142 cycles
+    # of the 2 GHz (500 ps) Ruby network; cross-socket read bandwidth ~77 GB/s
+    # per direction -> 2 cross links x 19 B/cycle x 2 GHz = 76 GB/s.
+    # (Was 30 cycles / default 16 B/cycle = +30 ns, 64 GB/s.)
+    cross_link_latency = 142
+    cross_link_bandwidth_factor = 19
 
 
 _socket0_core_routers = [1, 2, 9, 10]

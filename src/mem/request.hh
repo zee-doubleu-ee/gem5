@@ -466,6 +466,12 @@ class Request : public Extensible<Request>
     /** Sequence number of the instruction that creates the request */
     InstSeqNum _reqInstSeqNum = 0;
 
+    /** Memory-controller timing of this request's (last) read burst:
+     *  time queued before its command issued, and issue-to-ready.
+     *  Informational, for tracing (0 if never served by a MemCtrl). */
+    Tick _memQueueDelay = 0;
+    Tick _memServiceLat = 0;
+
     /** A pointer to an atomic operation */
     AtomicOpFunctorPtr atomicOpFunctor = nullptr;
 
@@ -1018,6 +1024,15 @@ class Request : public Extensible<Request>
         privateFlags.set(VALID_INST_SEQ_NUM);
         _reqInstSeqNum = seq_num;
     }
+
+    void
+    setMemTiming(Tick queue_delay, Tick service_lat)
+    {
+        _memQueueDelay = queue_delay;
+        _memServiceLat = service_lat;
+    }
+    Tick getMemQueueDelay() const { return _memQueueDelay; }
+    Tick getMemServiceLat() const { return _memServiceLat; }
 
     /** Accessor functions for flags. Note that these are for testing
         only; setting flags should be done via setFlags(). */

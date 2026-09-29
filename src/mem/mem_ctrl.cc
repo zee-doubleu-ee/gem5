@@ -817,6 +817,13 @@ MemCtrl::doBurstAccess(MemPacket* mem_pkt, MemInterface* mem_intr)
     // we will wake up sooner than we have to.
     mem_intr->nextReqTime = mem_intr->nextBurstAt - mem_intr->commandOffset();
 
+    // Annotate the request with its queueing delay and service latency
+    // (bandwidth contention vs unloaded access), for tracing.
+    if (mem_pkt->isRead() && mem_pkt->pkt && mem_pkt->pkt->req) {
+        mem_pkt->pkt->req->setMemTiming(cmd_at - mem_pkt->entryTime,
+                                        mem_pkt->readyTime - cmd_at);
+    }
+
     // Update the common bus stats
     if (mem_pkt->isRead()) {
         ++(mem_intr->readsThisTime);

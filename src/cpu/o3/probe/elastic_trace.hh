@@ -217,6 +217,9 @@ class ElasticTrace : public ProbeListenerObject
         Tick toCommitTick;
         /** Timestamp when instruction was dispatched to the IQ/LSQ */
         Tick dispatchTick = 0;
+        /** Loads: DRAM queueing delay / service latency (0 if none) */
+        Tick memQueue = 0;
+        Tick memService = 0;
         /**
          * Set of instruction sequence numbers that this instruction depends on
          * due to Read After Write data dependency based on physical register.
@@ -305,6 +308,9 @@ class ElasticTrace : public ProbeListenerObject
         bool mispred = false;
         /* Barrier, atomic or otherwise non-speculative instruction. */
         bool serial = false;
+        /* DRAM queueing delay and service latency of the access. */
+        Tick memQueue = 0;
+        Tick memService = 0;
         /* The instruction PC for a load, store or non load/store. */
         Addr pc;
         /* Request flags in case of a load/store instruction */

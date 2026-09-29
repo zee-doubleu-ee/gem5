@@ -412,12 +412,32 @@ ElasticTrace::recordDataAccessComplete(
     const std::pair<DynInstPtr, PacketPtr>& inst_pkt)
 {
     const DynInstPtr& inst = inst_pkt.first;
-    if (!inst->isStore() || inst->isSquashed())
+    const PacketPtr pkt = inst_pkt.second;
+    if (inst->isSquashed())
+        return;
+    Tick q = 0, sv = 0;
+    if (pkt && pkt->req) {
+        q = pkt->req->getMemQueueDelay();
+        sv = pkt->req->getMemServiceLat();
+    }
+    if (inst->isLoad()) {
+        // Loads complete before commit: keep it with the execution info.
+        auto e = tempStore.find(inst->seqNum);
+        if (e != tempStore.end()) {
+            e->second->memQueue = q;
+            e->second->memService = sv;
+        }
+        return;
+    }
+    if (!inst->isStore())
         return;
     // Stores are sent after commit, so their record normally still exists.
     auto itr = traceInfoMap.find(inst->seqNum);
-    if (itr != traceInfoMap.end())
+    if (itr != traceInfoMap.end()) {
         itr->second->storeDoneTick = curTick();
+        itr->second->memQueue = q;
+        itr->second->memService = sv;
+    }
 }
 
 void
@@ -448,6 +468,10 @@ ElasticTrace::addDepTraceRecord(const DynInstConstPtr& head_inst,
     new_record->executeTick = exec_info_ptr->executeTick;
     new_record->toCommitTick = exec_info_ptr->toCommitTick;
     new_record->dispatchTick = exec_info_ptr->dispatchTick;
+    if (head_inst->isLoad()) {
+        new_record->memQueue = exec_info_ptr->memQueue;
+        new_record->memService = exec_info_ptr->memService;
+    }
     new_record->mispred = commit && head_inst->isControl() &&
                           head_inst->mispredicted();
     new_record->serial = head_inst->isNonSpeculative() ||
@@ -908,6 +932,10 @@ ElasticTrace::writeDepTrace(uint32_t num_to_write)
                     temp_ptr->storeDoneTick >= temp_ptr->commitTick)
                     dep_pkt.set_store_latency(temp_ptr->storeDoneTick -
                                               temp_ptr->commitTick);
+                if (temp_ptr->memService != 0) {
+                    dep_pkt.set_dram_queue_delay(temp_ptr->memQueue);
+                    dep_pkt.set_dram_service(temp_ptr->memService);
+                }
                 if (temp_ptr->memDep != 0) {
                     dep_pkt.set_mem_dep(temp_ptr->memDep);
                     dep_pkt.set_mem_dep_delay(temp_ptr->memDepDelay);

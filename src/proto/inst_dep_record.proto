@@ -111,4 +111,10 @@ message InstDepRecord {
   // Barrier, atomic or other non-speculative/serializing instruction on the
   // traced CPU (kept in the trace even if nothing depends on it).
   optional bool serializing = 22;
+  // Loads/stores whose own request was served by a DRAM controller: ticks
+  // it waited in the controller's queue before its command issued
+  // (bandwidth contention) and issue-to-ready service latency. Absent for
+  // cache hits and for accesses merged into another access's miss.
+  optional uint64 dram_queue_delay = 23;
+  optional uint64 dram_service = 24;
 }

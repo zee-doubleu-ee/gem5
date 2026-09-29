@@ -117,4 +117,7 @@ message InstDepRecord {
   // cache hits and for accesses merged into another access's miss.
   optional uint64 dram_queue_delay = 23;
   optional uint64 dram_service = 24;
+  // Record of a squashed (wrong-path) load kept for its memory access;
+  // absent for committed instructions.
+  optional bool squashed = 25;
 }

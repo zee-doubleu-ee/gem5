@@ -942,6 +942,8 @@ ElasticTrace::writeDepTrace(uint32_t num_to_write)
                 }
             }
             dep_pkt.set_comp_delay(temp_ptr->compDelay);
+            if (!temp_ptr->commit)
+                dep_pkt.set_squashed(true);
             if (temp_ptr->mispred)
                 dep_pkt.set_mispredicted(true);
             if (temp_ptr->serial)

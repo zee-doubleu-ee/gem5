@@ -97,9 +97,18 @@ MemDepUnit::init(const BaseO3CPUParams &params, ThreadID tid, CPU *cpu)
 
     id = tid;
 
-    depPred.init(params.store_set_clear_period,
-                 params.SSITSize, params.SSITAssoc, params.SSITReplPolicy,
-                 params.SSITIndexingPolicy, params.LFSTSize);
+    // The SSIT's indexing policy is a single SimObject shared by all
+    // MemDepUnits, and AssociativeCache::init() points it at that unit's
+    // entries. Initializing the store sets of unused thread slots (the IQ
+    // inits all MaxThreads units) left the policy pointing at the last
+    // slot's table: lookups/inserts of thread 0 went there while
+    // StoreSet::clear() wiped thread 0's own, unused table, so learned
+    // store sets were never cleared. Only initialize active threads.
+    if (tid < params.numThreads) {
+        depPred.init(params.store_set_clear_period,
+                     params.SSITSize, params.SSITAssoc, params.SSITReplPolicy,
+                     params.SSITIndexingPolicy, params.LFSTSize);
+    }
 
     std::string stats_group_name = csprintf("MemDepUnit__%i", tid);
     cpu->addStatGroup(stats_group_name.c_str(), &stats);

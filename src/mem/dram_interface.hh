@@ -527,6 +527,7 @@ class DRAMInterface : public MemInterface
     const bool dataClockSync;
     const bool burstInterleave;
     const uint8_t twoCycleActivate;
+    const bool bankXorHash;
     const uint32_t activationLimit;
     const Tick wrToRdDlySameBG;
     const Tick rdToWrDlySameBG;

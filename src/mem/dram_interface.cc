@@ -650,6 +650,7 @@ DRAMInterface::DRAMInterface(const DRAMInterfaceParams &_p)
       dataClockSync(_p.data_clock_sync),
       burstInterleave(tBURST != tBURST_MIN),
       twoCycleActivate(_p.two_cycle_activate),
+      bankXorHash(_p.bank_xor_hash),
       activationLimit(_p.activation_limit),
       wrToRdDlySameBG(tWL + _p.tBURST_MAX + _p.tWTR_L),
       rdToWrDlySameBG(_p.tRTW + _p.tBURST_MAX),
@@ -899,6 +900,11 @@ DRAMInterface::decodePacket(const PacketPtr pkt, Addr pkt_addr,
         row = addr % rowsPerBank;
     } else
         panic("Unknown address mapping policy chosen!");
+
+    // Bank address hashing: permute banks per row so that addresses a
+    // power-of-two apart (same bank bits) spread over the banks.
+    if (bankXorHash)
+        bank = (bank ^ row) % banksPerRank;
 
     assert(rank < ranksPerChannel);
     assert(bank < banksPerRank);

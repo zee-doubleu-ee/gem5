@@ -151,6 +151,12 @@ class DRAMInterface(MemInterface):
         Self.tCK, "Maximum delay between two-cycle ACT commands"
     )
 
+    bank_xor_hash = Param.Bool(
+        False,
+        "XOR the bank index with the low row bits (bank address hashing, as "
+        "in real memory controllers) so power-of-two strided streams do not "
+        "map to the same bank",
+    )
     two_cycle_activate = Param.Bool(
         False, "Two cycles required to send activate"
     )

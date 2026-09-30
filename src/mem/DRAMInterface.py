@@ -1467,6 +1467,40 @@ class DDR5_6400_4x8(DDR5_4400_4x8):
     tWTR = "16.251ns"
 
 
+# Maximum bandwidth of DDR5_5600_4x8 (5600 MT/s) can be 22.4GB/s per
+# 32-bit sub-channel (44.8GB/s per 64-bit DIMM channel), as used on e.g.
+# AWS Graviton4 (12 x DDR5-5600 per socket). JEDEC DDR5-5600B, CL46-45-45.
+class DDR5_5600_4x8(DDR5_4400_4x8):
+    # For 5600 MT/s
+    tCK = "0.357ns"
+
+    # 16 beats across an x32 interface translates to 8 clocks @ 2800 MHz
+    tBURST = "2.857ns"
+
+    # CL 46, tRCD = tRP = 45 nCK
+    tRCD = "16.07ns"
+    tCL = "16.43ns"
+    # tCWL = tCL - 2(nCK)
+    tCWL = "15.71ns"
+    tRP = "16.07ns"
+
+    # RRD_S (different bank group) : 8nCK
+    tRRD = "2.857ns"
+
+    # RRD_L (same bank group) is MAX(8nCK, 5ns) for 1KiB page
+    tRRD_L = "5ns"
+
+    # tFAW for 1KiB page is MAX(32 CK, 10.00ns)
+    tXAW = "11.43ns"
+
+    # Rd/Wr turnaround timings, derived as for DDR5_6400_4x8:
+    # tRTW = (CL - CWL) + 2 tCK - tCK + (1.5 - 0.5) tCK + 1.5 tCK
+    # tWTR_L = CWL + 10ns, tWTR = CWL + 2.5ns
+    tRTW = "1.96ns"
+    tWTR_L = "25.71ns"
+    tWTR = "18.21ns"
+
+
 # Maximum bandwidth of DDR5_8400_4x8 (8400 MT/s) can be 33.6GB/s
 # Most of the timing parameters for DDR5_8400_4x8 are TBD in
 # the datasheet referred above.

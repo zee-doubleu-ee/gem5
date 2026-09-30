@@ -1055,6 +1055,7 @@ Gicv3Redistributor::copy(Gicv3Registers *from, Gicv3Registers *to)
     gic->clearRedistRegister(to, affinity, GICR_ICPENDR0);
     gic->clearRedistRegister(to, affinity, GICR_ICACTIVER0);
 
+    gic->copyRedistRegister(from, to, affinity, GICR_IGROUPR0);
     gic->copyRedistRegister(from, to, affinity, GICR_ISENABLER0);
     gic->copyRedistRegister(from, to, affinity, GICR_ISPENDR0);
     gic->copyRedistRegister(from, to, affinity, GICR_ISACTIVER0);

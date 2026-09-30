@@ -86,6 +86,7 @@ util/decode_inst_dep_trace.py \\
 import argparse
 import os
 import sys
+import time
 
 import m5
 from m5.objects import *
@@ -494,8 +495,19 @@ def run(args, system, switch_cpu_list):
         args.restore is not None and not args.switch_at_roi and not never_switch
     )
 
+    in_roi = False
     while True:
-        event = m5.simulate()
+        if args.progress_ticks and in_roi:
+            event = m5.simulate(args.progress_ticks)
+            if event.getCause() == "simulate() limit reached":
+                print(
+                    f"PROGRESS tick {m5.curTick()} host {time.time():.1f}",
+                    flush=True,
+                )
+                m5.stats.dump()
+                continue
+        else:
+            event = m5.simulate()
         cause = event.getCause()
 
         # gem5-bridge builds of workloads (e.g. the GAPBS in the gem5
@@ -544,6 +556,7 @@ def run(args, system, switch_cpu_list):
                 )
                 m5.switchCpus(system, switch_cpu_list)
             m5.stats.reset()
+            in_roi = True
         elif cause == "workend":
             print(f"ROI end @ tick {m5.curTick()}: dumping stats and exiting")
             m5.stats.dump()
@@ -633,6 +646,13 @@ def main():
         "--access-backing-store; uses the host in-kernel GICv3 (state is synced "
         "to the gem5 GIC at checkpoint). Restore WITHOUT --kvm-boot but "
         "with --fast-detailed --access-backing-store.",
+    )
+    parser.add_argument(
+        "--progress-ticks",
+        type=int,
+        default=0,
+        help="Debug: inside the ROI, simulate in slices of this many "
+        "ticks, dumping stats and printing tick/host time per slice.",
     )
     parser.add_argument(
         "--sim-quantum",

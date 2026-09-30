@@ -391,8 +391,14 @@ RubyPort::MemResponsePort::recvAtomic(PacketPtr pkt)
     AbstractController *mem_interface =
         rs->m_abstract_controls[mem_interface_type][id.getNum()];
     Tick latency = mem_interface->recvAtomic(pkt);
-    if (access_backing_store)
-        rs->getPhysMem()->access(pkt);
+    if (access_backing_store) {
+        // Addresses outside the reference memory (e.g. boot ROM) live in
+        // other memories of the system address map.
+        if (pkt->getAddrRange().isSubset(rs->getPhysMem()->getAddrRange()))
+            rs->getPhysMem()->access(pkt);
+        else
+            owner.system->getPhysMem().access(pkt);
+    }
     return latency;
 }
 
@@ -443,7 +449,10 @@ RubyPort::MemResponsePort::recvFunctional(PacketPtr pkt)
         // The following command performs the real functional access.
         // This line should be removed once Ruby supplies the official version
         // of data.
-        rs->getPhysMem()->functionalAccess(pkt);
+        if (pkt->getAddrRange().isSubset(rs->getPhysMem()->getAddrRange()))
+            rs->getPhysMem()->functionalAccess(pkt);
+        else
+            owner.system->getPhysMem().functionalAccess(pkt);
     } else {
         bool accessSucceeded = false;
         bool needsResponse = pkt->needsResponse();
@@ -666,7 +675,10 @@ RubyPort::MemResponsePort::hitCallback(PacketPtr pkt)
             auto dmem = owner.system->getDeviceMemory(pkt);
             dmem->access(pkt);
         } else if (owner.system->isMemAddr(pkt->getAddr())) {
-            rs->getPhysMem()->access(pkt);
+            if (rs->getPhysMem()->getAddrRange().contains(pkt->getAddr()))
+                rs->getPhysMem()->access(pkt);
+            else
+                owner.system->getPhysMem().access(pkt);
         } else {
             panic("Packet is in neither device nor system memory!");
         }

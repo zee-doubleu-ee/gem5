@@ -347,6 +347,19 @@ ArmV8KvmCPU::updateThreadContext()
             syncVecRegsToElems(tc);
     }
 
+    {
+        // The guest's comparators (CNTV_CVAL) are expressed in the KVM
+        // virtual count, which runs on host time. Rebase the simulated
+        // virtual counter (CNTVOFF) onto it so that an armed timer still
+        // fires at the right point after switching to a simulated CPU.
+        const auto kvm_cnt(getOneRegU64(KVM_REG_ARM_TIMER_CNT));
+        EventQueue::ScopedMigration migrate(deviceEventQueue());
+        const RegVal phys_cnt = tc->readMiscReg(MISCREG_CNTPCT_EL0);
+        DPRINTF(KvmContext, "  CNTVCT(kvm) := 0x%x, CNTPCT(sim) 0x%x\n",
+                kvm_cnt, phys_cnt);
+        tc->setMiscReg(MISCREG_CNTVOFF_EL2, phys_cnt - kvm_cnt);
+    }
+
     for (const auto &ri : getSysRegMap()) {
         const auto value(getOneRegU64(ri.kvm));
         DPRINTF(KvmContext, "  %s := 0x%x\n", ri.name, value);

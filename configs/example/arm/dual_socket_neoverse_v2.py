@@ -208,6 +208,11 @@ def config_dual_socket_ruby(
         cpu_seq.connectIOPorts(system.iobus)
 
 
+def use_switch_pairs(args):
+    """True if every core is built as a fast (boot) + detailed pair."""
+    return args.elastic_trace_en or args.fast_detailed
+
+
 def make_socket_clusters(system, socket_idx, args):
     """
     Build the CPU cluster(s) for one socket.
@@ -227,7 +232,7 @@ def make_socket_clusters(system, socket_idx, args):
     that needs a CHI_RNF node on this socket, and switch_pairs is a list
     of (active_cpu, switched_out_cpu) tuples (empty if tracing is off).
     """
-    if not args.elastic_trace_en:
+    if not use_switch_pairs(args):
         detailed = devices.ArmCpuCluster(
             system,
             args.cores_per_socket,
@@ -274,16 +279,17 @@ def make_socket_clusters(system, socket_idx, args):
         dcpu.numa_node_id = socket_idx
         dcpu.switched_out = True
 
-        dcpu.traceListener = ElasticTrace(
-            instFetchTraceFile=(
-                f"inst_fetch_trace.socket{socket_idx}.cpu{core_idx}.proto.gz"
-            ),
-            dataDepTraceFile=(
-                f"data_dep_trace.socket{socket_idx}.cpu{core_idx}.proto.gz"
-            ),
-            depWindowSize=3 * dcpu.numROBEntries,
-            traceVirtAddr=args.trace_virt_addr,
-        )
+        if args.elastic_trace_en:
+            dcpu.traceListener = ElasticTrace(
+                instFetchTraceFile=(
+                    f"inst_fetch_trace.socket{socket_idx}.cpu{core_idx}.proto.gz"
+                ),
+                dataDepTraceFile=(
+                    f"data_dep_trace.socket{socket_idx}.cpu{core_idx}.proto.gz"
+                ),
+                depWindowSize=3 * dcpu.numROBEntries,
+                traceVirtAddr=args.trace_virt_addr,
+            )
 
         switch_pairs.append((fcpu, dcpu))
 
@@ -305,7 +311,7 @@ def create(args):
     # switch (src/python/m5/simulate.py:switchCpus), based on the
     # switched-in NeoverseV2 cluster's own memory_mode() -- so only this
     # initial value needs to track which cluster boots first.
-    mem_mode = "atomic_noncaching" if args.elastic_trace_en else "timing"
+    mem_mode = "atomic_noncaching" if use_switch_pairs(args) else "timing"
 
     system = devices.ArmRubySystem(
         args.mem_size,
@@ -485,8 +491,8 @@ def run(args, system, switch_cpu_list):
             else:
                 print(
                     f"ROI begin @ tick {m5.curTick()}: switching to "
-                    f"detailed NeoverseV2 cores (elastic trace active "
-                    f"from here)"
+                    f"detailed NeoverseV2 cores"
+                    f"{' (elastic trace active from here)' if args.elastic_trace_en else ''}"
                 )
                 m5.switchCpus(system, switch_cpu_list)
             m5.stats.reset()
@@ -564,6 +570,14 @@ def main():
         "Exits at m5_work_end.",
     )
     parser.add_argument(
+        "--fast-detailed",
+        action="store_true",
+        help="Build the fast (boot) + detailed NeoverseV2 cluster pair "
+        "(as --elastic-trace-en does) but attach no ElasticTrace "
+        "listeners. Use with --switch-at-roi to boot/load on the fast "
+        "cores and time only the ROI on the detailed ones.",
+    )
+    parser.add_argument(
         "--trace-virt-addr",
         action="store_true",
         help="With --elastic-trace-en, trace virtual (rather than only "
@@ -632,7 +646,7 @@ def main():
                 f"Restored @ tick {m5.curTick()}: staying on the fast cores "
                 f"({'--switch-at-roi: switching at ROI begin' if args.switch_at_roi else '--restore-no-switch'})"
             )
-        elif args.elastic_trace_en and switch_cpu_list:
+        elif use_switch_pairs(args) and switch_cpu_list:
             # Switch to the detailed NeoverseV2 cluster right away rather
             # than waiting for the workload's ROI (m5_work_begin): this
             # gives the CPUs' real, Ruby-cache-backed timing model a

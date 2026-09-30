@@ -197,6 +197,11 @@ def config_dual_socket_ruby(
         for ctrl in dram_ctrls:
             if hasattr(ctrl, "dram"):
                 ctrl.dram.bank_xor_hash = True
+    if getattr(args, "dram_static_latency", None) is not None:
+        for ctrl in dram_ctrls:
+            if hasattr(ctrl, "dram"):
+                ctrl.static_frontend_latency = args.dram_static_latency
+                ctrl.static_backend_latency = args.dram_static_latency
     if getattr(args, "dram_page_policy", None):
         for ctrl in dram_ctrls:
             if hasattr(ctrl, "dram"):
@@ -696,6 +701,12 @@ def main():
     )
     parser.add_argument("--enable-dram-powerdown", action="store_true")
     parser.add_argument("--access-backing-store", action="store_true")
+    parser.add_argument(
+        "--dram-static-latency",
+        default=None,
+        help="Memory controller static front/back-end latency each "
+        "(default 10ns), e.g. 12.8ns.",
+    )
     parser.add_argument(
         "--dram-page-policy",
         default=None,

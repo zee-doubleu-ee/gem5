@@ -49,7 +49,9 @@ class NoC_Params(CHI_config.NoC_Params):
     # of the 2 GHz (500 ps) Ruby network; cross-socket read bandwidth ~77 GB/s
     # per direction -> 2 cross links x 19 B/cycle x 2 GHz = 76 GB/s.
     # (Was 30 cycles / default 16 B/cycle = +30 ns, 64 GB/s.)
-    cross_link_latency = 142
+    # End-to-end remote target 114 + 142.5 = ~257 ns idle (incl. hops and
+    # serialization): measured 288 ns with 142, so -37 cycles/crossing.
+    cross_link_latency = 105
     # Graviton4 scaled per core (x8/96): 77 GB/s -> ~6.4 GB/s per direction;
     # 2 cross links x 2 B/cycle x 2 GHz = 8 GB/s (closest integer option).
     cross_link_bandwidth_factor = 2

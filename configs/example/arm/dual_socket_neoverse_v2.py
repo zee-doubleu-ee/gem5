@@ -178,6 +178,10 @@ def config_dual_socket_ruby(
     ruby._cpu_ports = cpu_sequencers
     ruby.num_of_sequencers = len(cpu_sequencers)
     system.mem_ctrls = dram_ctrls
+    if getattr(args, "bank_hash", False):
+        for ctrl in dram_ctrls:
+            if hasattr(ctrl, "dram"):
+                ctrl.dram.bank_xor_hash = True
 
     # Switched-out (detailed, --elastic-trace-en) CPUs must be left with
     # dangling memory ports: at switchCpus() time, BaseCPU::takeOverFrom()
@@ -595,6 +599,17 @@ def main():
     parser.add_argument("--cacheline_size", type=int, default=64)
     parser.add_argument("--xor_low_bit", type=int, default=20)
     parser.add_argument("--ruby-clock", type=str, default="2GHz")
+    parser.add_argument(
+        "--bank-hash",
+        action="store_true",
+        help="XOR bank hashing in every DRAM controller (DRAMInterface.bank_xor_hash)",
+    )
+    parser.add_argument(
+        "--ss-clear",
+        type=int,
+        default=0,
+        help="O3 store-set clear period (0 = gem5 default)",
+    )
 
     CHI_dual_socket.define_options(parser)
     Network.define_options(parser)
@@ -603,6 +618,12 @@ def main():
     root = Root(full_system=True)
     system, switch_cpu_list = create(args)
     root.system = system
+    if getattr(args, "ss_clear", 0):
+        from m5.objects import BaseO3CPU
+
+        for obj in system.descendants():
+            if isinstance(obj, BaseO3CPU):
+                obj.store_set_clear_period = args.ss_clear
 
     if args.restore is not None:
         m5.instantiate(args.restore)

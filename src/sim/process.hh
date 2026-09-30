@@ -198,6 +198,10 @@ class Process : public SimObject
     bool tierFarDefault = false;
     std::unordered_set<Addr> tierPages;
     int tierPool(Addr vpage) const;
+    bool restored = false;
+    /** After a checkpoint restore: move every mapped page into its tier. */
+    void retier();
+    void startup() override;
 
     EmulationPageTable *pTable;
 

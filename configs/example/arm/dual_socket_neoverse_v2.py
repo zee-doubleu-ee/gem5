@@ -197,6 +197,10 @@ def config_dual_socket_ruby(
         for ctrl in dram_ctrls:
             if hasattr(ctrl, "dram"):
                 ctrl.dram.bank_xor_hash = True
+    if getattr(args, "dram_page_policy", None):
+        for ctrl in dram_ctrls:
+            if hasattr(ctrl, "dram"):
+                ctrl.dram.page_policy = args.dram_page_policy
 
     # Switched-out (detailed, --elastic-trace-en) CPUs must be left with
     # dangling memory ports: at switchCpus() time, BaseCPU::takeOverFrom()
@@ -692,6 +696,13 @@ def main():
     )
     parser.add_argument("--enable-dram-powerdown", action="store_true")
     parser.add_argument("--access-backing-store", action="store_true")
+    parser.add_argument(
+        "--dram-page-policy",
+        default=None,
+        choices=["open", "open_adaptive", "close", "close_adaptive"],
+        help="Override the DRAM page policy (DDR5 classes default to "
+        "close_adaptive).",
+    )
 
     parser.add_argument("--num-l3caches-per-socket", type=int, default=4)
     parser.add_argument("--l1d_size", type=str, default="64KiB")

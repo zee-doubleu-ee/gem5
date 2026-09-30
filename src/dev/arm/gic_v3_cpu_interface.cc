@@ -2601,7 +2601,16 @@ Gicv3CPUInterface::copy(Gicv3Registers *from, Gicv3Registers *to)
     }
 
     gic->copyCpuRegister(from, to, affinity, MISCREG_ICC_BPR1_EL1);
-    gic->copyCpuRegister(from, to, affinity, MISCREG_ICC_CTLR_EL1);
+    // Only EOImode/CBPR are software-writable; the other bits describe the
+    // implementation (PRIbits, IDbits, A3V, ...) and a KVM in-kernel GIC
+    // rejects a write that changes them. Keep the destination's values.
+    {
+        constexpr RegVal ctlr_rw = 0x3;
+        RegVal src = from->readCpu(affinity, MISCREG_ICC_CTLR_EL1);
+        RegVal dst = to->readCpu(affinity, MISCREG_ICC_CTLR_EL1);
+        to->writeCpu(affinity, MISCREG_ICC_CTLR_EL1,
+                     (dst & ~ctlr_rw) | (src & ctlr_rw));
+    }
     gic->copyCpuRegister(from, to, affinity, MISCREG_ICC_SRE_EL1);
     gic->copyCpuRegister(from, to, affinity, MISCREG_ICC_IGRPEN0_EL1);
     gic->copyCpuRegister(from, to, affinity, MISCREG_ICC_IGRPEN1_EL1);

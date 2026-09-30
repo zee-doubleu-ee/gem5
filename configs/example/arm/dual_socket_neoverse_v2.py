@@ -289,6 +289,14 @@ def make_socket_clusters(system, socket_idx, args):
         # Keep MPIDR affinity / DTB reg identical across the switch: the
         # detailed cpu replaces the fast one in place, so it must claim
         # the exact same architectural identity.
+        #
+        # With --kvm-boot the MPIDR also has to fit the host GICv3's SGI
+        # target list (no RSS under KVM): affinity 1 = socket, affinity 0
+        # = core within the socket (< 16), rather than the global cpu
+        # numbering CpuCluster hands out (aff0 = 16.. for socket 1).
+        if args.kvm_boot or args.fast_detailed:
+            fcpu.cpu_id = core_idx
+            fcpu.socket_id = socket_idx
         dcpu.cpu_id = fcpu.cpu_id
         dcpu.socket_id = fcpu.socket_id
         fcpu.numa_node_id = socket_idx
@@ -342,15 +350,20 @@ def create(args):
     # fire (src/sim/System.py's exit_on_work_items, default False).
     system.exit_on_work_items = True
 
+    # KVM's vGICv3 only accepts a multiple of 32 (<= 1024) interrupt lines,
+    # gem5's default of 1020 is rejected. Use the same value on boot and
+    # restore so the GIC checkpoint section is identical.
+    if args.kvm_boot or args.fast_detailed:
+        system.realview.gic.it_lines = 992
+
     if args.kvm_boot:
         assert args.access_backing_store, "--kvm-boot needs --access-backing-store"
         system.kvm_vm = KvmVM()
         system.release = ArmDefaultRelease.for_kvm()
-        # Use gem5's GICv3 (not the host's) so the checkpointed GIC state
-        # is the one the non-KVM restore config has; the generic timer's
-        # system interface must then be dropped from the DTB.
-        GenericTimer.generateDeviceTree = SimObject.generateDeviceTree
-        system.realview.gic.simulate_gic = True
+        # The guest uses the host's in-kernel vGICv3 (a userspace GICv3
+        # cannot serve the ICC_* system registers under KVM).
+        # MuxingKvmGic syncs its state into the gem5 Gicv3 when draining,
+        # so checkpoints restore into the plain (non-KVM) config.
 
     # Two sockets. Each contributes one (or, with --elastic-trace-en, two)
     # ArmCpuCluster(s) to system.cpu_cluster. CHI needs one flat cpu list
@@ -617,8 +630,8 @@ def main():
         action="store_true",
         help="Use ArmV8KvmCPU (host KVM) as the fast boot cluster instead "
         "of NonCachingSimpleCPU. Implies --fast-detailed and requires "
-        "--access-backing-store; uses gem5's GICv3 (userspace GIC) so the "
-        "checkpoint restores without KVM. Restore WITHOUT --kvm-boot but "
+        "--access-backing-store; uses the host in-kernel GICv3 (state is synced "
+        "to the gem5 GIC at checkpoint). Restore WITHOUT --kvm-boot but "
         "with --fast-detailed --access-backing-store.",
     )
     parser.add_argument(

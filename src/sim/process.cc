@@ -371,6 +371,40 @@ Process::allocateMem(Addr vaddr, int64_t size, bool clobber)
                           EmulationPageTable::MappingFlags(0));
 }
 
+void
+Process::startup()
+{
+    SimObject::startup();
+    if (tiering && restored)
+        retier();
+}
+
+void
+Process::retier()
+{
+    const Addr ps = pTable->pageSize();
+    std::vector<std::pair<Addr, Addr>> maps;
+    pTable->getMappings(&maps);
+    std::vector<uint8_t> buf(ps);
+    uint64_t moved = 0, checked = 0;
+    for (const auto &m : maps) {
+        const Addr vp = m.first, pp = m.second;
+        const int want = tierPool(vp), have = seWorkload->physPool(pp);
+        checked++;
+        if (have < 0 || have == want)
+            continue;
+        const EmulationPageTable::Entry *e = pTable->lookup(vp);
+        const uint64_t flags = e ? e->flags : 0;
+        const Addr np = seWorkload->allocPhysPages(1, want);
+        system->physProxy.readBlob(pp, buf.data(), ps);
+        system->physProxy.writeBlob(np, buf.data(), ps);
+        pTable->map(vp, np, ps, flags | EmulationPageTable::Clobber);
+        moved++;
+    }
+    inform("tier placement after restore: moved %llu of %llu mapped pages",
+           (unsigned long long)moved, (unsigned long long)checked);
+}
+
 int
 Process::tierPool(Addr vpage) const
 {
@@ -459,6 +493,7 @@ Process::serialize(CheckpointOut &cp) const
 void
 Process::unserialize(CheckpointIn &cp)
 {
+    restored = true;
     memState->unserialize(cp);
     pTable->unserialize(cp);
     fds->unserialize(cp, this);

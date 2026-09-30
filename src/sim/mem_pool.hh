@@ -101,6 +101,9 @@ class MemPools : public Serializable
     /// allocPhysPages later on.
     void deallocPhysPages(Addr page_addr, int npages, int pool_id=0);
 
+    /** Index of the pool containing physical address addr, or -1. */
+    int poolOf(Addr addr) const;
+
     /** Amount of physical memory that exists in a pool. */
     Addr memSize(int pool_id=0) const;
 

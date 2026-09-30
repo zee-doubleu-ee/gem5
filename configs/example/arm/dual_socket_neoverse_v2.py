@@ -178,6 +178,20 @@ def config_dual_socket_ruby(
     ruby._cpu_ports = cpu_sequencers
     ruby.num_of_sequencers = len(cpu_sequencers)
     system.mem_ctrls = dram_ctrls
+    if args.access_backing_store:
+        # Ruby only models timing; phys_mem (outside the address map, own
+        # backing store) holds the data. Needed for KVM, whose vCPUs read
+        # and write guest RAM directly, bypassing the caches: DMA writes
+        # must reach the same store. CHI_dual_socket sets kvm_map=False on
+        # the DRAM controllers so phys_mem is the only KVM-mapped copy.
+        ruby.access_backing_store = True
+        ruby.phys_mem = SimpleMemory(
+            range=AddrRange(
+                mem_ranges_per_socket[0].start,
+                end=mem_ranges_per_socket[-1].end,
+            ),
+            in_addr_map=False,
+        )
     if getattr(args, "bank_hash", False):
         for ctrl in dram_ctrls:
             if hasattr(ctrl, "dram"):
@@ -210,7 +224,7 @@ def config_dual_socket_ruby(
 
 def use_switch_pairs(args):
     """True if every core is built as a fast (boot) + detailed pair."""
-    return args.elastic_trace_en or args.fast_detailed
+    return args.elastic_trace_en or args.fast_detailed or args.kvm_boot
 
 
 def make_socket_clusters(system, socket_idx, args):
@@ -252,7 +266,9 @@ def make_socket_clusters(system, socket_idx, args):
         args.cores_per_socket,
         args.cpu_freq,
         "1.0V",
-        NonCachingSimpleCPU,
+        ObjectList.cpu_list.get("ArmV8KvmCPU")
+        if args.kvm_boot
+        else NonCachingSimpleCPU,
         None,
         None,
         None,
@@ -326,6 +342,16 @@ def create(args):
     # fire (src/sim/System.py's exit_on_work_items, default False).
     system.exit_on_work_items = True
 
+    if args.kvm_boot:
+        assert args.access_backing_store, "--kvm-boot needs --access-backing-store"
+        system.kvm_vm = KvmVM()
+        system.release = ArmDefaultRelease.for_kvm()
+        # Use gem5's GICv3 (not the host's) so the checkpointed GIC state
+        # is the one the non-KVM restore config has; the generic timer's
+        # system interface must then be dropped from the DTB.
+        GenericTimer.generateDeviceTree = SimObject.generateDeviceTree
+        system.realview.gic.simulate_gic = True
+
     # Two sockets. Each contributes one (or, with --elastic-trace-en, two)
     # ArmCpuCluster(s) to system.cpu_cluster. CHI needs one flat cpu list
     # per socket (fast+detailed cpus both need a CHI_RNF node -- see
@@ -395,6 +421,15 @@ def create(args):
     config_dual_socket_ruby(
         system, cpus_per_socket, mem_ranges_per_socket, args
     )
+
+    if args.kvm_boot:
+        # One event queue (host thread) per vCPU; devices, Ruby and
+        # everything below a cpu stay on queue 0. Must come after all
+        # child objects (ports, caches, sequencers) exist.
+        for i, (fcpu, _) in enumerate(switch_cpu_list):
+            for obj in fcpu.descendants():
+                obj.eventq_index = 0
+            fcpu.eventq_index = 1 + i
 
     system.realview.setupBootLoader(
         system, SysPaths.binary, args.bootloader if args.bootloader else None
@@ -578,6 +613,21 @@ def main():
         "cores and time only the ROI on the detailed ones.",
     )
     parser.add_argument(
+        "--kvm-boot",
+        action="store_true",
+        help="Use ArmV8KvmCPU (host KVM) as the fast boot cluster instead "
+        "of NonCachingSimpleCPU. Implies --fast-detailed and requires "
+        "--access-backing-store; uses gem5's GICv3 (userspace GIC) so the "
+        "checkpoint restores without KVM. Restore WITHOUT --kvm-boot but "
+        "with --fast-detailed --access-backing-store.",
+    )
+    parser.add_argument(
+        "--sim-quantum",
+        type=str,
+        default="1ms",
+        help="PDES quantum for --kvm-boot (one event queue per vCPU).",
+    )
+    parser.add_argument(
         "--trace-virt-addr",
         action="store_true",
         help="With --elastic-trace-en, trace virtual (rather than only "
@@ -638,6 +688,12 @@ def main():
         for obj in system.descendants():
             if isinstance(obj, BaseO3CPU):
                 obj.store_set_clear_period = args.ss_clear
+
+    if args.kvm_boot:
+        # the global tick frequency (1 THz default) is only fixed later
+        from m5.util import convert
+
+        root.sim_quantum = int(convert.toLatency(args.sim_quantum) * 1e12)
 
     if args.restore is not None:
         m5.instantiate(args.restore)

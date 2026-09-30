@@ -366,9 +366,13 @@ MemState::remapRegion(Addr start_addr, Addr new_start_addr, Addr length)
     }
 
     do {
-        if (!_ownerProcess->pTable->isUnmapped(start_addr, _pageBytes))
+        if (!_ownerProcess->pTable->isUnmapped(start_addr, _pageBytes)) {
             _ownerProcess->pTable->remap(start_addr, _pageBytes,
                                          new_start_addr);
+            // Two-tier SE placement is keyed by virtual page: a moved page
+            // must follow the tier of its new address.
+            _ownerProcess->retierPage(new_start_addr);
+        }
 
         start_addr += _pageBytes;
         new_start_addr += _pageBytes;

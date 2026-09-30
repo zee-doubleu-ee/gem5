@@ -80,7 +80,12 @@ SEWorkload::allocPhysPages(int npages, int pool_id)
 void
 SEWorkload::deallocPhysPage(Addr paddr, int pool_id)
 {
-    memPools.deallocPhysPages(paddr, 1, pool_id);
+    // Return the frame to the pool it came from: callers that do not know
+    // it (Process::deallocateMem) would otherwise put frames of other
+    // pools on pool 0's free list, and later pool-0 allocations would
+    // receive memory from another tier.
+    const int owner = memPools.poolOf(paddr);
+    memPools.deallocPhysPages(paddr, 1, owner >= 0 ? owner : pool_id);
 }
 
 Addr

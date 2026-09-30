@@ -201,6 +201,9 @@ class Process : public SimObject
     bool restored = false;
     /** After a checkpoint restore: move every mapped page into its tier. */
     void retier();
+    /** Move one mapped page into its tier's pool if it is in the wrong one;
+     *  returns true if it moved. */
+    bool retierPage(Addr vpage);
     void startup() override;
 
     EmulationPageTable *pTable;

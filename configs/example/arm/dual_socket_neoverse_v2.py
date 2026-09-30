@@ -381,7 +381,16 @@ def create(args):
     # (plain bookkeeping, see devices.ClusterSystem.addCpuCluster). This
     # assignment is what actually makes every cluster a SimObject child of
     # system so it gets instantiated/simulated.
-    system.cpu_cluster = list(system._clusters)
+    #
+    # With --kvm-boot the thread (= GIC redistributor frame) order must match
+    # KVM's vCPU order, or the guest's per-CPU redistributor addresses point
+    # at the wrong (duplicate-affinity) frames once the sim GIC takes over
+    # after the switch: list every fast cluster first, then the detailed
+    # ones (creation order is fast0, detailed0, fast1, detailed1).
+    clusters = list(system._clusters)
+    if args.kvm_boot and len(clusters) == 4:
+        clusters = [clusters[0], clusters[2], clusters[1], clusters[3]]
+    system.cpu_cluster = clusters
 
     system.pci_devices = [
         PciVirtIO(vio=VirtIOBlock(image=create_cow_image(args.disk_image)))

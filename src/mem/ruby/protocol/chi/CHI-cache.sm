@@ -169,6 +169,11 @@ machine(MachineType:Cache, "Cache coherency protocol") :
   // set
   bool fwd_unique_on_readshared := "False";
 
+  // If set, a non-HN cache evicting a line that is clean (but Unique) sends
+  // a dataless Evict downstream instead of a WriteEvictFull with data. The
+  // HN then just drops the owner from its directory.
+  bool clean_evict_nodata := "False";
+
   // Allow receiving data in SD state.
   bool allow_SD;
 

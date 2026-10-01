@@ -770,6 +770,14 @@ transition({UD_RSC,SD_RSC,UC_RSC,SC_RSC,RSC,RSD,RUSD,RUSC,UD_RSD,SD_RSD}, Evict,
   ProcessNextState;
 }
 
+// Dataless Evict from a clean exclusive owner (clean_evict_nodata)
+transition({UD_RU, UC_RU, RU}, Evict, BUSY_BLKD) {
+  Initiate_Request;
+  Initiate_Evict;
+  Pop_ReqRdyQueue;
+  ProcessNextState;
+}
+
 transition({UD, UD_RSC, SD_RSC, UC_RSC, SC_RSC, UD_RU, UC_RU, UD_RSD, SD_RSD, RU, RSC, RSD, RUSD, RUSC, SD, UC, SC, I},
             Evict_Stale) {
   Initiate_Request_Stale;

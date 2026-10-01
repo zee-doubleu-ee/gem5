@@ -1335,7 +1335,11 @@ action(Initiate_Evict, desc="") {
       (tbe.dataValid == false)) {
     // last sharer and we also don't have a copy the line, so we also need to
     // send an eviction downstream
-    if (tbe.dataUnique) {
+    if (tbe.dataUnique && clean_evict_nodata) {
+      // clean unique: dataless Evict, no need for the upstream data
+      tbe.actions.push(Event:SendEvict);
+      tbe.actions.push(Event:SendCompIResp);
+    } else if (tbe.dataUnique) {
       // we need to send a WriteEvictFull so need the upstream data before
       // we ack the evict
       tbe.actions.push(Event:SendSnpOnce);
@@ -1369,7 +1373,11 @@ action(Initiate_MaintainCoherence, desc="") {
         tbe.actions.push(Event:SendWBData);
       }
     } else {
-      if (tbe.dir_sharers.isEmpty() && (tbe.dataDirty || tbe.dataUnique)) {
+      if (tbe.dir_sharers.isEmpty() && (tbe.dataDirty == false) &&
+          tbe.dataUnique && clean_evict_nodata) {
+        assert(!has_non_ex_owner);
+        tbe.actions.push(Event:SendEvict);
+      } else if (tbe.dir_sharers.isEmpty() && (tbe.dataDirty || tbe.dataUnique)) {
         assert(!has_non_ex_owner);
         tbe.actions.push(Event:SendWriteBackOrWriteEvict);
         tbe.actions.push(Event:WriteBEPipe);
@@ -1526,16 +1534,25 @@ action(Initiate_Replacement_WB, desc="") {
   if (is_HN) {
     assert(tbe.dataDirty);
     tbe.actions.push(Event:SendWriteNoSnp);
-  } else if (tbe.dir_sharers.isEmpty()) {
-    assert(tbe.dataDirty || tbe.dataUnique);
-    tbe.actions.push(Event:SendWriteBackOrWriteEvict);
+    tbe.actions.pushNB(Event:DataArrayRead);
+    tbe.actions.push(Event:WriteBEPipe);
+    tbe.actions.push(Event:SendWBData);
+  } else if (tbe.dir_sharers.isEmpty() && (tbe.dataDirty == false) &&
+             tbe.dataUnique && clean_evict_nodata) {
+    // clean unique line: dataless Evict, no data array read / write data
+    tbe.actions.push(Event:SendEvict);
   } else {
-    assert(tbe.dataDirty);
-    tbe.actions.push(Event:SendWriteClean);
+    if (tbe.dir_sharers.isEmpty()) {
+      assert(tbe.dataDirty || tbe.dataUnique);
+      tbe.actions.push(Event:SendWriteBackOrWriteEvict);
+    } else {
+      assert(tbe.dataDirty);
+      tbe.actions.push(Event:SendWriteClean);
+    }
+    tbe.actions.pushNB(Event:DataArrayRead);
+    tbe.actions.push(Event:WriteBEPipe);
+    tbe.actions.push(Event:SendWBData);
   }
-  tbe.actions.pushNB(Event:DataArrayRead);
-  tbe.actions.push(Event:WriteBEPipe);
-  tbe.actions.push(Event:SendWBData);
   tbe.dataToBeInvalid := true;
   tbe.actions.pushNB(Event:TagArrayWrite);
 }
@@ -3163,7 +3180,12 @@ action(Send_CompI, desc="") {
   if (!isStashReqType(tbe.reqType)) {
     // Used to ack Evict request
     assert(tbe.dir_sharers.isElement(tbe.requestor));
-    assert((tbe.dir_ownerExists == false) || (tbe.dir_owner != tbe.requestor));
+    if (tbe.dir_ownerExists && (tbe.dir_owner == tbe.requestor)) {
+      // dataless Evict from a clean exclusive owner
+      assert(clean_evict_nodata && tbe.dir_ownerIsExcl);
+      tbe.dir_ownerExists := false;
+      tbe.dir_ownerIsExcl := false;
+    }
 
     tbe.dir_sharers.remove(tbe.requestor);
   }

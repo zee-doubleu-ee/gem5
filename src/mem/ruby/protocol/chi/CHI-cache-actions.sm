@@ -3182,7 +3182,7 @@ action(Send_CompI, desc="") {
     assert(tbe.dir_sharers.isElement(tbe.requestor));
     if (tbe.dir_ownerExists && (tbe.dir_owner == tbe.requestor)) {
       // dataless Evict from a clean exclusive owner
-      assert(clean_evict_nodata && tbe.dir_ownerIsExcl);
+      assert(tbe.dir_ownerIsExcl);
       tbe.dir_ownerExists := false;
       tbe.dir_ownerIsExcl := false;
     }

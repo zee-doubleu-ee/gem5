@@ -344,6 +344,7 @@ def create(args):
         CHI_config.CLEAN_EVICT_NODATA = True
     CHI_config.L1_TBES = args.l1_tbes
     CHI_config.L2_TBES = args.l2_tbes
+    CHI_config.SEQ_OUTSTANDING = args.seq_outstanding
 
     if args.script and not os.path.isfile(args.script):
         print(f"Error: Bootscript {args.script} does not exist")
@@ -716,6 +717,7 @@ def main():
     parser.add_argument("--access-backing-store", action="store_true")
     parser.add_argument("--l1-tbes", type=int, default=0)
     parser.add_argument("--l2-tbes", type=int, default=0)
+    parser.add_argument("--seq-outstanding", type=int, default=0)
     parser.add_argument(
         "--clean-evict-nodata",
         action="store_true",

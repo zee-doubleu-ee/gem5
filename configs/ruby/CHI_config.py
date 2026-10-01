@@ -291,6 +291,8 @@ class CHI_L1Controller(Base_CHI_Cache_Controller):
 CLEAN_EVICT_NODATA = False
 # Override the private L1 / L2 transaction-buffer-entry counts (0 = default)
 L1_TBES = 0
+# Override the data sequencer's max outstanding requests (0 = default 16)
+SEQ_OUTSTANDING = 0
 L2_TBES = 0
 
 
@@ -524,6 +526,8 @@ class CHI_RNF(CHI_Node):
             cpu.data_sequencer = RubySequencer(
                 version=Versions.getSeqId(), ruby_system=ruby_system
             )
+            if SEQ_OUTSTANDING:
+                cpu.data_sequencer.max_outstanding_requests = SEQ_OUTSTANDING
 
             self._seqs.append(
                 CPUSequencerWrapper(cpu.inst_sequencer, cpu.data_sequencer)

@@ -327,11 +327,24 @@ def make_socket_clusters(system, socket_idx, args):
 
         switch_pairs.append((fcpu, dcpu))
 
+    if args.kvm_boot:
+        # Interleave fast/detailed so the active (fast) cores' RNFs spread
+        # over all four core routers of the socket (both mesh rows), instead
+        # of the first 8 RNF slots (= only the first two routers).
+        rnf = [c for pair in zip(fast.cpus, detailed.cpus) for c in pair]
+        return (rnf, switch_pairs)
     return (list(fast.cpus) + list(detailed.cpus), switch_pairs)
 
 
 def create(args):
     """Create and configure the system object."""
+    from ruby import CHI_config
+
+    if args.clean_evict_nodata:
+        CHI_config.CLEAN_EVICT_NODATA = True
+    CHI_config.L1_TBES = args.l1_tbes
+    CHI_config.L2_TBES = args.l2_tbes
+
     if args.script and not os.path.isfile(args.script):
         print(f"Error: Bootscript {args.script} does not exist")
         sys.exit(1)
@@ -701,6 +714,15 @@ def main():
     )
     parser.add_argument("--enable-dram-powerdown", action="store_true")
     parser.add_argument("--access-backing-store", action="store_true")
+    parser.add_argument("--l1-tbes", type=int, default=0)
+    parser.add_argument("--l2-tbes", type=int, default=0)
+    parser.add_argument(
+        "--clean-evict-nodata",
+        action="store_true",
+        help="Private L2s evict clean-Unique lines with a dataless Evict "
+        "(not WriteEvictFull), so clean victims do not cross to the home "
+        "node's HNF (e.g. over the socket link).",
+    )
     parser.add_argument(
         "--dram-static-latency",
         default=None,

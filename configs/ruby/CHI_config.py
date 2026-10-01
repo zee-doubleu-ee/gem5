@@ -277,13 +277,21 @@ class CHI_L1Controller(Base_CHI_Cache_Controller):
         self.dealloc_backinv_unique = True
         self.dealloc_backinv_shared = True
         # Some reasonable default TBE params
-        self.number_of_TBEs = 16
-        self.number_of_repl_TBEs = 16
+        self.number_of_TBEs = L1_TBES or 16
+        self.number_of_repl_TBEs = L1_TBES or 16
         self.number_of_snoop_TBEs = 4
         self.number_of_DVM_TBEs = 16
         self.number_of_DVM_snoop_TBEs = 4
 
         self.unify_repl_TBEs = False
+
+
+# When True, private L2 controllers evict clean-Unique lines with a dataless
+# Evict instead of WriteEvictFull (see clean_evict_nodata in CHI-cache.sm).
+CLEAN_EVICT_NODATA = False
+# Override the private L1 / L2 transaction-buffer-entry counts (0 = default)
+L1_TBES = 0
+L2_TBES = 0
 
 
 class CHI_L2Controller(Base_CHI_Cache_Controller):
@@ -293,6 +301,7 @@ class CHI_L2Controller(Base_CHI_Cache_Controller):
 
     def __init__(self, ruby_system, cache, prefetcher):
         super().__init__(ruby_system)
+        self.clean_evict_nodata = CLEAN_EVICT_NODATA
         self.sequencer = NULL
         self.cache = cache
         self.prefetcher = prefetcher
@@ -315,8 +324,8 @@ class CHI_L2Controller(Base_CHI_Cache_Controller):
         self.dealloc_backinv_unique = True
         self.dealloc_backinv_shared = True
         # Some reasonable default TBE params
-        self.number_of_TBEs = 32
-        self.number_of_repl_TBEs = 32
+        self.number_of_TBEs = L2_TBES or 32
+        self.number_of_repl_TBEs = L2_TBES or 32
         self.number_of_snoop_TBEs = 16
         self.number_of_DVM_TBEs = 1  # should not receive any dvm
         self.number_of_DVM_snoop_TBEs = 1  # should not receive any dvm

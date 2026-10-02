@@ -407,6 +407,22 @@ ElasticTrace::addCommittedInst(const DynInstPtr& head_inst)
     clearTempStoreUntil(head_inst);
 }
 
+namespace
+{
+
+// Memory atomics (e.g. Arm LSE casal/ldadd) are neither loads nor stores in
+// the static flags, but they read memory and return a value that later
+// instructions depend on. Trace them as (serializing) loads so their address
+// and memory latency are recorded instead of folding them into a COMP node.
+template <class Inst>
+bool
+isLoadLike(const Inst &inst)
+{
+    return inst->isLoad() || (inst->isAtomic() && inst->isMemRef());
+}
+
+} // anonymous namespace
+
 void
 ElasticTrace::recordDataAccessComplete(
     const std::pair<DynInstPtr, PacketPtr>& inst_pkt)
@@ -420,8 +436,9 @@ ElasticTrace::recordDataAccessComplete(
         q = pkt->req->getMemQueueDelay();
         sv = pkt->req->getMemServiceLat();
     }
-    if (inst->isLoad()) {
-        // Loads complete before commit: keep it with the execution info.
+    if (isLoadLike(inst)) {
+        // Loads (and atomics) complete before commit: keep it with the
+        // execution info.
         auto e = tempStore.find(inst->seqNum);
         if (e != tempStore.end()) {
             e->second->memQueue = q;
@@ -452,7 +469,7 @@ ElasticTrace::addDepTraceRecord(const DynInstConstPtr& head_inst,
     // Assign fields from the instruction
     new_record->instNum = head_inst->seqNum;
     new_record->commit = commit;
-    new_record->type = head_inst->isLoad() ? Record::LOAD :
+    new_record->type = isLoadLike(head_inst) ? Record::LOAD :
                         (head_inst->isStore() ? Record::STORE :
                         Record::COMP);
 
@@ -468,7 +485,7 @@ ElasticTrace::addDepTraceRecord(const DynInstConstPtr& head_inst,
     new_record->executeTick = exec_info_ptr->executeTick;
     new_record->toCommitTick = exec_info_ptr->toCommitTick;
     new_record->dispatchTick = exec_info_ptr->dispatchTick;
-    if (head_inst->isLoad()) {
+    if (isLoadLike(head_inst)) {
         new_record->memQueue = exec_info_ptr->memQueue;
         new_record->memService = exec_info_ptr->memService;
     }

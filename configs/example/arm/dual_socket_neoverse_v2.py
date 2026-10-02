@@ -528,6 +528,7 @@ def run(args, system, switch_cpu_list):
     )
 
     in_roi = False
+    workends = 0
     while True:
         if args.progress_ticks and in_roi:
             event = m5.simulate(args.progress_ticks)
@@ -590,6 +591,14 @@ def run(args, system, switch_cpu_list):
             m5.stats.reset()
             in_roi = True
         elif cause == "workend":
+            workends += 1
+            if workends < args.workend_count:
+                print(
+                    f"ROI end @ tick {m5.curTick()}: dumping stats, continuing "
+                    f"until workend #{args.workend_count}"
+                )
+                m5.stats.dump()
+                continue
             print(f"ROI end @ tick {m5.curTick()}: dumping stats and exiting")
             m5.stats.dump()
             break
@@ -678,6 +687,14 @@ def main():
         "--access-backing-store; uses the host in-kernel GICv3 (state is synced "
         "to the gem5 GIC at checkpoint). Restore WITHOUT --kvm-boot but "
         "with --fast-detailed --access-backing-store.",
+    )
+    parser.add_argument(
+        "--workend-count",
+        type=int,
+        default=1,
+        help="Exit at the Nth workend hypercall (earlier ones dump the ROI "
+        "stats and continue), e.g. 2 to let the guest copy out a log file "
+        "after the ROI.",
     )
     parser.add_argument(
         "--progress-ticks",

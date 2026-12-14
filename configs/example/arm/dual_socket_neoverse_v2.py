@@ -269,6 +269,7 @@ def make_socket_clusters(system, socket_idx, args):
                 f"data_dep_trace.socket{socket_idx}.cpu{core_idx}.proto.gz"
             ),
             depWindowSize=3 * dcpu.numROBEntries,
+            traceVirtAddr=args.trace_virt_addr,
         )
 
         switch_pairs.append((fcpu, dcpu))
@@ -284,10 +285,19 @@ def create(args):
 
     platform = ObjectList.platform_list.get(args.machine_type)
 
+    # With --elastic-trace-en, the initially-active cluster is the fast
+    # NonCachingSimpleCPU, which requires 'atomic_noncaching'
+    # (src/cpu/simple/noncaching.cc's verifyMemoryMode() fatals otherwise).
+    # m5.switchCpus() re-derives and flips mem_mode itself at the ROI
+    # switch (src/python/m5/simulate.py:switchCpus), based on the
+    # switched-in NeoverseV2 cluster's own memory_mode() -- so only this
+    # initial value needs to track which cluster boots first.
+    mem_mode = "atomic_noncaching" if args.elastic_trace_en else "timing"
+
     system = devices.ArmRubySystem(
         args.mem_size,
         platform=platform(),
-        mem_mode="timing",
+        mem_mode=mem_mode,
         workload=ArmFsLinux(object_file=SysPaths.binary(args.kernel)),
         readfile=args.script,
     )
@@ -421,6 +431,12 @@ def main():
         "core to NeoverseV2 with a per-cpu elastic trace (data dependence "
         "graph) attached once the workload's ROI (m5_work_begin) begins. "
         "Exits at m5_work_end.",
+    )
+    parser.add_argument(
+        "--trace-virt-addr",
+        action="store_true",
+        help="With --elastic-trace-en, trace virtual (rather than only "
+        "physical) addresses for memory ops in the per-cpu elastic trace.",
     )
 
     parser.add_argument(
